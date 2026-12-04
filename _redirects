@@ -1,0 +1,2 @@
+# Redirigir la raíz al ruteador (equivale a permanent:false en vercel.json = 307)
+/ /generar-pedido.html 307

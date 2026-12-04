@@ -1,0 +1,7 @@
+# Deshabilitar caché para el ruteador y el JS compartido,
+# igual que los headers de vercel.json
+/generar-pedido.html
+  Cache-Control: no-cache, max-age=0, must-revalidate
+
+/customer-share.js
+  Cache-Control: no-cache, max-age=0, must-revalidate
