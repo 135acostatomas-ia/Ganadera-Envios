@@ -5,6 +5,9 @@
   "assets": {
     // Sirve todo el repo como assets estáticos.
     // Cloudflare procesa _redirects y _headers automáticamente.
-    "directory": "./"
+    "directory": "./",
+    // Sin esto, Workers Assets redirige *.html -> * (URL sin extensión),
+    // rompiendo los start_url del manifest del PWA.
+    "html_handling": "none"
   }
 }
