@@ -1,0 +1,4 @@
+# Excluir archivos de configuración que no son parte del sitio
+vercel.json
+.gitattributes
+.github/

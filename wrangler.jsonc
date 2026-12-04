@@ -1,0 +1,10 @@
+{
+  // Worker name coincide con el deployment existente en Cloudflare
+  "name": "ganadera-envios",
+  "compatibility_date": "2024-09-23",
+  "assets": {
+    // Sirve todo el repo como assets estáticos.
+    // Cloudflare procesa _redirects y _headers automáticamente.
+    "directory": "./"
+  }
+}
