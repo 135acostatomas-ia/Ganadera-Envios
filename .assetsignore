@@ -5,3 +5,4 @@ vercel.json
 .git/
 .github/
 .wrangler/
+node_modules/
