@@ -1,4 +1,7 @@
 # Excluir archivos de configuración que no son parte del sitio
+wrangler.jsonc
 vercel.json
 .gitattributes
+.git/
 .github/
+.wrangler/
