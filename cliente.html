@@ -143,7 +143,8 @@
       document.getElementById('cli-stats').style.display = 'none';
       document.getElementById('cli-delivered').style.display = 'block';
       document.getElementById('cli-delivered-time').textContent = new Date(data.hora).toLocaleTimeString();
-      document.getElementById('cli-sig-thumb').src = data.firma;
+      var firma = document.getElementById('cli-sig-thumb');
+      if (data.firma) firma.src = data.firma; else firma.style.display = 'none';
     });
   }
 

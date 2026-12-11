@@ -292,9 +292,12 @@
       item.salida = item.necesita.length ? item.necesita : (item.sugerido ? [item.sugerido] : []);
     });
 
-    var visibles = items.filter(function (i) {
-      return estado.filtro === 'todos' || i.salida.indexOf(estado.filtro) >= 0;
-    });
+    // En el celular del chofer el recorrido son sus tarjetas, en el orden en que las dejó.
+    var suyas = esChofer ? listaDelChofer() : null;
+    var visibles = suyas
+      ? items.filter(function (i) { return suyas.indexOf(GanaderaSeguimiento.llave(i.pedido)) >= 0; })
+        .sort(function (a, b) { return suyas.indexOf(GanaderaSeguimiento.llave(a.pedido)) - suyas.indexOf(GanaderaSeguimiento.llave(b.pedido)); })
+      : items.filter(function (i) { return estado.filtro === 'todos' || i.salida.indexOf(estado.filtro) >= 0; });
     var entregas = visibles.filter(function (i) { return !i.pedido.entregado && i.nodo != null; }).map(function (i) {
       var necesita = estado.filtro === 'todos' ? i.salida : [estado.filtro];
       return { tipo: 'entrega', item: i, nodo: i.nodo, necesita: necesita, franja: i.franja };
@@ -307,7 +310,17 @@
     var h = ($('salida').value || '09:00').split(':');
     var salida = Number(h[0]) * 60 + Number(h[1]);
     var minEntrega = Math.min(60, Math.max(1, Number($('minutos').value) || 10));
-    var mejor = mejorOrden(retiros, entregas, tabla, salida, minEntrega);
+    var mejor;
+    if (suyas) {
+      var enOrden = [], pasados = {};
+      entregas.forEach(function (e) {
+        e.necesita.forEach(function (n) {
+          if (!pasados[n]) { pasados[n] = true; enOrden.push({ tipo: 'retiro', punto: n, nodo: claves.indexOf(n) }); }
+        });
+        enOrden.push(e);
+      });
+      mejor = { orden: enOrden, resultado: recorrer(enOrden, tabla, salida, minEntrega) };
+    } else mejor = mejorOrden(retiros, entregas, tabla, salida, minEntrega);
 
     var numero = 0;
     var paradas = mejor.orden.map(function (p, i) {
@@ -321,6 +334,50 @@
       return parada;
     });
     return { items: visibles, paradas: paradas, metros: mejor.resultado.metros, salida: salida, fin: mejor.resultado.fin, estimada: tabla.estimada };
+  }
+
+  function listaDelChofer() {
+    var guardada = leerJSON('ganadera-ruta-chofer');
+    return guardada && estado.datos && guardada.fecha === estado.datos.fecha ? guardada.llaves : [];
+  }
+
+  // Lo que se guarda como ruta del día, a partir de lo que se ve en el mapa.
+  function datosDeRuta() {
+    var plan = estado.plan;
+    var entregas = plan.paradas.filter(function (x) { return x.tipo === 'entrega'; });
+    var retiro = plan.paradas.filter(function (x) { return x.tipo === 'retiro'; })[0];
+    var punto = RETIROS[retiro ? retiro.punto : 'talar'];
+    var fecha = fechaElegida();
+    return {
+      fecha: fecha,
+      salida: $('salida').value || '09:00',
+      minutos: Number($('minutos').value) || 10,
+      origen: { lat: punto.lat, lng: punto.lng, direccion: punto.direccion },
+      entregados: plan.items.filter(function (i) { return i.pedido.entregado; }).map(function (i) { return i.pedido; }),
+      paradas: entregas.map(function (x) {
+        var q = x.item.pedido;
+        return {
+          pedido: q,
+          destino: { lat: x.item.punto.lat, lng: x.item.punto.lng, direccion: q.direccion.replace(/\s+/g, ' ') + (q.localidad ? ', ' + q.localidad : '') },
+          horarioDesde: reloj(x.item.franja.desde),
+          horarioHasta: reloj(x.item.franja.hasta),
+          comentarios: [q.franja, q.observaciones].filter(Boolean).join('. '),
+          eta: new Date(fecha + 'T00:00:00').getTime() + Math.round(x.hora) * 60000
+        };
+      })
+    };
+  }
+
+  if (esChofer) window.GanaderaPanel = { datosDeRuta: datosDeRuta };
+
+  function avisarMapaListo(plan) {
+    if (!esChofer || window.parent === window) return;
+    window.parent.postMessage({
+      tipo: 'mapa-listo',
+      fecha: estado.datos.fecha,
+      cuantas: plan.paradas.filter(function (x) { return x.tipo === 'entrega'; }).length,
+      sinUbicar: plan.items.filter(function (i) { return i.nodo == null; }).map(function (i) { return i.pedido.cliente || i.pedido.direccion || 'Sin nombre'; })
+    }, window.location.origin);
   }
 
   // ---------- Pantalla ----------
@@ -583,32 +640,12 @@
       return;
     }
     if (estado.filtro !== 'todos') { nota(cuerpo, 'Para compartir el seguimiento elegí "Un chofer (todo)".'); return; }
-    var plan = estado.plan, fecha = fechaElegida();
-    var entregas = plan.paradas.filter(function (x) { return x.tipo === 'entrega'; });
-    var retiro = plan.paradas.filter(function (x) { return x.tipo === 'retiro'; })[0];
-    var punto = RETIROS[retiro ? retiro.punto : 'talar'];
     boton.disabled = true;
     boton.textContent = 'Preparando…';
     try {
-      var numeroDe = await GanaderaSeguimiento.publicar({
-        fecha: fecha,
-        camioneta: camioneta,
-        salida: $('salida').value || '09:00',
-        minutos: Number($('minutos').value) || 10,
-        origen: { lat: punto.lat, lng: punto.lng, direccion: punto.direccion },
-        entregados: plan.items.filter(function (i) { return i.pedido.entregado; }).map(function (i) { return i.pedido; }),
-        paradas: entregas.map(function (x) {
-          var q = x.item.pedido;
-          return {
-            pedido: q,
-            destino: { lat: x.item.punto.lat, lng: x.item.punto.lng, direccion: q.direccion.replace(/\s+/g, ' ') + (q.localidad ? ', ' + q.localidad : '') },
-            horarioDesde: reloj(x.item.franja.desde),
-            horarioHasta: reloj(x.item.franja.hasta),
-            comentarios: [q.franja, q.observaciones].filter(Boolean).join('. '),
-            eta: new Date(fecha + 'T00:00:00').getTime() + Math.round(x.hora) * 60000
-          };
-        })
-      });
+      var ruta = datosDeRuta();
+      ruta.camioneta = camioneta;
+      var numeroDe = await GanaderaSeguimiento.publicar(ruta);
       var url = new URL('cliente.html?id=' + encodeURIComponent(numeroDe(pedido)), window.location.href).href;
       boton.disabled = false;
       boton.textContent = 'Copiar seguimiento';
@@ -642,7 +679,7 @@
       if (!item.punto) return;
       var m = L.marker([item.punto.lat, item.punto.lng], {
         icon: icono(colorDe(item), item.pedido.entregado ? '✓' : Number(item.numero) || '•'),
-        draggable: true, title: item.pedido.cliente
+        draggable: !esChofer, title: item.pedido.cliente
       }).addTo(capa);
       m.on('dragend', function () {
         var pos = m.getLatLng();
@@ -680,6 +717,7 @@
       if (turno !== pedidoActual) return;
       dibujar(plan);
       var partes = [];
+      if (esChofer) { mostrarAviso(''); avisarMapaListo(plan); return; }
       if (estado.datos.sinFecha) partes.push(estado.datos.sinFecha + ' pedido(s) en la planilla sin fecha de entrega.');
       if (plan.estimada && plan.paradas.length) partes.push('Los tiempos son aproximados: el servicio de rutas no respondió.');
       mostrarAviso(partes.join(' '));
@@ -795,5 +833,7 @@
     if (!document.hidden && estado.clave && !$('panel').hidden && !$('actualizar').disabled) cargar();
   });
 
+  var pedida = /[?&]fecha=(\d{4}-\d{2}-\d{2})/.exec(window.location.search);
+  if (esChofer && pedida) { estado.modo = 'otra'; estado.fecha = pedida[1]; }
   cargar();
 })();

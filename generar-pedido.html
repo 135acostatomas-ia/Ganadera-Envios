@@ -70,11 +70,10 @@
   .nota-copia textarea{display:block;width:100%;min-height:64px;margin-top:4px;font:400 13px 'Lato',sans-serif}
   .chofer .solo-oficina{display:none}
   .chofer body{padding:0;background:transparent}
-  .chofer header{padding:10px 12px}.chofer .marca img,.chofer .marca h1,.chofer .pie{display:none}
-  .chofer .marca .sub{font-weight:700;font-size:15px;color:var(--navy)}
-  /* En la pantalla del chofer van primero el mapa y el orden de entrega. */
-  .chofer #panel .columnas,.chofer #panel .columna{display:contents}
-  .chofer #panel .columna>.caja:first-child{order:-3}.chofer #aviso{order:-2}.chofer #panel .columnas>section{order:-1}
+  /* El chofer ve solo el mapa de su recorrido. */
+  .chofer header,.chofer #panel main>.fila-botones,.chofer #resumen,.chofer #retiros,.chofer .nota-mapa,.chofer .pie,
+  .chofer #panel .columna>.caja:last-child,.chofer #panel .columnas>section,.chofer #panel .caja h2{display:none}
+  .chofer #panel .columnas{display:block}.chofer #panel .caja{padding:6px}.chofer #mapa{height:360px}
 </style>
 <script>if (/[?&]chofer=1/.test(location.search)) document.documentElement.className = 'chofer';</script>
 </head>

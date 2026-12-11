@@ -56,7 +56,10 @@
       if (hijo.key === rutaId) ruta = v;
       else if ((v.publicadaChofer === true || v.estadoRuta === 'en_curso') && v.estadoRuta !== 'completada') otra = true;
     });
-    if (otra) throw new Error('Ya hay una ruta de ese día hecha en "Armar ruta a mano". Compartí el link desde ahí.');
+    if (otra) throw new Error('Ya hay una ruta de ese día hecha en "Armar ruta a mano".');
+    if (datos.iniciar && ruta && ruta.estadoRuta === 'en_curso' && ruta.tomadaPor && ruta.tomadaPor !== datos.iniciar) {
+      throw new Error('El recorrido ya lo empezó otro celular.');
+    }
 
     var ids = Object.assign({}, ruta && ruta.ids);
     var previas = ruta ? lista(ruta.pedidos).sort(function (a, b) { return (a.orden || 0) - (b.orden || 0); }) : [];
@@ -88,9 +91,11 @@
     var finales = nuevas;
     function esta(grupo, id) { return grupo.some(function (s) { return s.pedidoId === id; }); }
     if (estado === 'en_curso' || estado === 'completada') {
-      // El chofer ya salió: se respeta su orden y lo nuevo va al final.
+      // El chofer ya salió: se respeta su orden y lo nuevo va al final. Si publica él, manda su orden.
       var agregadas = nuevas.filter(function (n) { return !esta(previas, n.pedidoId); });
-      finales = previas.concat(agregadas);
+      finales = datos.iniciar
+        ? previas.filter(function (s) { return !esta(nuevas, s.pedidoId); }).concat(nuevas)
+        : previas.concat(agregadas);
       datos.entregados.forEach(function (p) {
         var id = ids[llave(p)];
         if (id && esta(previas, id)) cambios['pedidos/' + id + '/estado'] = 'entregado';
@@ -119,6 +124,11 @@
     cambios[r + 'ids'] = ids;
     cambios[r + 'publicadaChofer'] = true;
     cambios[r + 'actualizada'] = ahora;
+    if (datos.iniciar) {
+      cambios[r + 'estadoRuta'] = 'en_curso';
+      cambios[r + 'tomadaPor'] = datos.iniciar;
+      cambios[r + 'iniciadaEn'] = (ruta && ruta.iniciadaEn) || ahora;
+    }
     if (estado !== 'en_curso') {
       cambios[r + 'horaSalida'] = datos.salida;
       cambios[r + 'origen'] = datos.origen;
@@ -134,5 +144,58 @@
     if (snap.val()) await ref.update({ vehiculoId: camioneta, actualizada: Date.now() });
   }
 
-  global.GanaderaSeguimiento = { publicar: publicar, cambiarCamioneta: cambiarCamioneta };
+  async function leerRuta(fecha) {
+    var ruta = (await base().ref('rutas/' + idRuta(fecha)).once('value')).val();
+    if (!ruta) return null;
+    var paradas = lista(ruta.pedidos).sort(function (a, b) { return (a.orden || 0) - (b.orden || 0); });
+    var estados = await Promise.all(paradas.map(function (s) { return base().ref('pedidos/' + s.pedidoId + '/estado').once('value'); }));
+    var porLlave = {};
+    Object.keys(ruta.ids || {}).forEach(function (k) {
+      paradas.forEach(function (s, i) {
+        if (s.pedidoId === ruta.ids[k]) porLlave[k] = { id: s.pedidoId, entregado: estados[i].val() === 'entregado', destino: s.destino };
+      });
+    });
+    return { id: idRuta(fecha), estadoRuta: ruta.estadoRuta, tomadaPor: ruta.tomadaPor, vehiculoId: ruta.vehiculoId || '', pedidos: porLlave, paradas: paradas };
+  }
+
+  // Avisa cada vez que cambia la ruta del día. Devuelve la función para dejar de escuchar.
+  function observar(fecha, avisar) {
+    var ref = base().ref('rutas/' + idRuta(fecha)), activo = true;
+    function alCambiar() { leerRuta(fecha).then(function (r) { if (activo) avisar(r); }).catch(function () {}); }
+    ref.on('value', alCambiar);
+    return function () { activo = false; ref.off('value', alCambiar); };
+  }
+
+  // El chofer movió las tarjetas con el recorrido ya empezado.
+  async function reordenar(fecha, llaves) {
+    var ruta = await leerRuta(fecha);
+    if (!ruta) return;
+    var datos = {}, entregada = {};
+    Object.keys(ruta.pedidos).forEach(function (k) {
+      var p = ruta.pedidos[k];
+      datos[p.id] = llaves.indexOf(k);
+      entregada[p.id] = p.entregado;
+    });
+    function puesto(s) { return entregada[s.pedidoId] ? -1 : (datos[s.pedidoId] >= 0 ? datos[s.pedidoId] : 100000); }
+    var finales = ruta.paradas.slice().sort(function (a, b) { return puesto(a) - puesto(b); });
+    var cambios = {};
+    finales.forEach(function (s, i) { s.orden = i + 1; cambios['pedidos/' + s.pedidoId + '/orden'] = s.orden; });
+    cambios['rutas/' + ruta.id + '/pedidos'] = finales;
+    cambios['rutas/' + ruta.id + '/actualizada'] = Date.now();
+    await base().ref().update(cambios);
+  }
+
+  async function marcarEntrega(fecha, id, entregado) {
+    var cambios = {};
+    cambios['pedidos/' + id + '/estado'] = entregado ? 'entregado' : 'pendiente';
+    cambios['pedidos/' + id + '/entrega'] = entregado ? { confirmado: true, hora: Date.now(), fuente: 'boton' } : null;
+    if (entregado) cambios['pedidos/' + id + '/posicion'] = null;
+    cambios['rutas/' + idRuta(fecha) + '/actualizada'] = Date.now();
+    await base().ref().update(cambios);
+  }
+
+  global.GanaderaSeguimiento = {
+    llave: llave, publicar: publicar, cambiarCamioneta: cambiarCamioneta,
+    observar: observar, reordenar: reordenar, marcarEntrega: marcarEntrega
+  };
 })(window);

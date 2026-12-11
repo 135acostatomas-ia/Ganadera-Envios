@@ -56,8 +56,19 @@
   .back-route{display:none;margin:0 0 14px;text-decoration:none;color:var(--navy);font-size:12px;font-weight:900;}
   .app.route-mode{max-width:1020px;}
   .driver-route{display:none;background:var(--grey-500);padding:22px;}.driver-home-state{display:none;text-align:center;background:#fff;border:1px dashed var(--grey-300);border-radius:10px;padding:34px 20px;margin-top:12px}.driver-home-state img{width:72px;height:72px;object-fit:contain;margin-bottom:12px}.driver-home-state h2{font-family:var(--font-title);font-size:22px;color:var(--navy-dark);margin:0 0 7px}.driver-home-state p{font-size:12px;line-height:1.55;color:var(--grey-100);margin:0}.driver-active-content{display:none}
-  .mapa-reparto{display:block;width:100%;height:600px;border:0}.mapa-reparto[hidden]{display:none}
-  .driver-route.con-mapa{padding:10px}.driver-route.con-mapa .route-heading,.driver-route.con-mapa #driver-home-state{display:none!important}
+  .mapa-reparto{display:block;width:100%;height:450px;border:0}.mapa-reparto[hidden]{display:none}
+  .driver-route.con-mapa{padding:10px}.driver-route.con-mapa .route-heading,.driver-route.con-mapa #driver-home-state,.driver-route.con-mapa #driver-active-content{display:none!important}
+  .rec [hidden],.rec[hidden]{display:none!important}.rec-titulo{font-weight:900;color:var(--navy-dark);font-size:15px;padding:2px 4px 8px}
+  .rec-aviso{background:#fff5df;border:1px solid #f0d28a;border-radius:8px;padding:8px 10px;font-size:13px;font-weight:700;color:#7a4a00;margin-top:8px}
+  .rec-empezar{margin-top:10px;min-height:52px}.rec-empezar:disabled{opacity:.55}
+  .rec-camionetas{margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}.rec-camionetas p{width:100%;margin:0;font-weight:900}.rec-camionetas button{min-height:48px;flex:1}.rec-camionetas p{font-size:14px}
+  .rec-navegar{display:flex;align-items:center;justify-content:center;min-height:52px;margin-top:10px;border-radius:6px;background:var(--blue);color:#fff;font-weight:900;text-decoration:none;text-transform:uppercase;font-size:13px}
+  .rec-nota p{margin:8px 0 0;font-size:13px;text-align:center}.rec-cambiar{border:0;background:none;color:var(--blue);text-decoration:underline;font-size:13px;min-height:32px;cursor:pointer}
+  .po-mover{display:flex;align-items:center;gap:8px;margin-bottom:10px}.po-numero{width:30px;height:30px;border-radius:50%;background:var(--navy-dark);color:#fff;display:flex;align-items:center;justify-content:center;flex:none}
+  .po-asa{flex:1;min-height:40px;display:flex;align-items:center;justify-content:center;border:1px dashed var(--grey-300);border-radius:6px;font-size:12px;font-weight:700;color:#6b6b6b;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+  .po-flecha{width:44px;height:40px;border:1px solid var(--grey-300);border-radius:6px;background:#fff;color:var(--navy-dark);cursor:pointer}.po-flecha:disabled{opacity:.3}
+  .po-entrega{display:flex;gap:8px;margin-top:8px;align-items:center}.po-entregar{flex:1;min-height:46px;border:0;border-radius:6px;background:#1a7a41;color:#fff;font-weight:900;text-transform:uppercase;font-size:12px;cursor:pointer}
+  .po-deshacer{min-height:40px;padding:0 12px;border:1px solid var(--grey-300);border-radius:6px;background:#fff;font-size:12px;cursor:pointer}.po-firma{font-size:13px;color:var(--blue);padding:8px}.po-nuevo{margin:8px 0 0;font-size:13px;color:#7a4a00;font-weight:700}
   .route-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:16px;}
   .route-heading h1{font-family:var(--font-title);font-size:24px;color:var(--navy-dark);margin:0 0 4px;}
   .route-heading p{font-size:12px;color:var(--grey-100);margin:0;}
@@ -518,6 +529,7 @@
   var driverReorderMode=false,driverSortable=null,driverOrderVersion=0;
   var driverDeviceId=localStorage.getItem('ganadera-driver-device');
   if(!driverDeviceId){driverDeviceId='dispositivo-'+Date.now()+'-'+Math.random().toString(36).slice(2,8);localStorage.setItem('ganadera-driver-device',driverDeviceId);}
+  window.driverDeviceId=driverDeviceId;
   function canManageDriverRoute(){return !!driverRoute&&driverRoute.estadoRuta==='en_curso'&&driverRoute.tomadaPor===driverDeviceId;}
 
   function driverUpdateReorderControls(){
@@ -822,7 +834,8 @@
       var selectedId=null,selected=null;
       snapshot.forEach(function(child){
         var value=child.val()||{};
-        if(value.publicadaChofer!==true||value.estadoRuta==='completada')return;
+        // Las del panel ("-panel") se manejan desde las tarjetas de Pedidos.
+        if(/-panel$/.test(child.key)||value.publicadaChofer!==true||value.estadoRuta==='completada')return;
         var valueInProgress=value.estadoRuta==='en_curso',selectedInProgress=selected&&selected.estadoRuta==='en_curso';
         if(!selected||(valueInProgress&&!selectedInProgress)||(valueInProgress===selectedInProgress&&(value.actualizada||0)>(selected.actualizada||0))){selectedId=child.key;selected=value;}
       });
@@ -853,6 +866,7 @@
   document.getElementById('driver-reorder').addEventListener('click',function(){if(canManageDriverRoute())driverSetReorderMode(!driverReorderMode);});
   if(permanentDriverMode)driverLoadToday();else if(routeId)driverLoadRoute();
 </script>
+<script src="panel-seguimiento.js"></script>
 <script src="pedidos-chofer.js"></script>
 </body>
 </html>

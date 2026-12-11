@@ -57,6 +57,100 @@
     return a;
   }
 
+  var CAMIONETAS = ['AD916CR', 'AD878VB'];
+  var ruta = null; // la ruta guardada del día que se está mirando
+  var rutaDe = '';
+  var dejarDeEscuchar = null;
+
+  function llave(p) { return GanaderaSeguimiento.llave(p); }
+
+  function ordenes() { try { return JSON.parse(leer('ganadera-orden')) || {}; } catch (e) { return {}; } }
+  function guardarOrden(fecha, llaves) {
+    var todas = ordenes();
+    todas[fecha] = llaves;
+    Object.keys(todas).forEach(function (f) { if (f < sumarDias(hoyISO(), -7)) delete todas[f]; });
+    guardar('ganadera-orden', JSON.stringify(todas));
+  }
+
+  function enRuta(p) { return ruta && rutaDe === datos.fecha ? ruta.pedidos[llave(p)] : null; }
+  function estaEntregado(p) { var r = enRuta(p); return p.entregado || !!(r && r.entregado); }
+  function recorridoIniciado() { return !!ruta && rutaDe === datos.fecha && datos.fecha === hoyISO() && ruta.estadoRuta === 'en_curso'; }
+
+  // Primero lo pendiente, como lo dejó el chofer; lo que él no movió queda en el orden de la planilla.
+  function enSuOrden(pedidos) {
+    var suyo = ordenes()[datos.fecha] || [];
+    function puesto(p, i) { var n = suyo.indexOf(llave(p)); return (estaEntregado(p) ? 1000000 : 0) + (n >= 0 ? n : 1000 + i); }
+    return pedidos.map(function (p, i) { return { p: p, n: puesto(p, i) }; })
+      .sort(function (a, b) { return a.n - b.n; })
+      .map(function (x) { return x.p; });
+  }
+
+  function visiblesElegidos() {
+    return enSuOrden(datos.pedidos.filter(function (p) { return local === 'Todos' || localesDe(p).indexOf(local) !== -1; }));
+  }
+
+  // Guarda el orden de las tarjetas que están a la vista sin tocar las que oculta el filtro.
+  function aplicarOrden(visibles) {
+    var todas = enSuOrden(datos.pedidos).map(llave);
+    var cola = visibles.slice();
+    var final = todas.map(function (k) { return visibles.indexOf(k) >= 0 ? cola.shift() : k; });
+    guardarOrden(datos.fecha, final);
+    dibujar();
+    if (recorridoIniciado()) {
+      GanaderaSeguimiento.reordenar(datos.fecha, final).catch(function () { aviso('No se pudo guardar el nuevo orden. Revisá la señal.'); });
+    }
+  }
+
+  function llavesEnPantalla() {
+    return Array.prototype.map.call($('po-lista').querySelectorAll('.po-card[data-llave]'), function (c) { return c.getAttribute('data-llave'); });
+  }
+
+  function mover(k, paso) {
+    var lista = llavesEnPantalla(), i = lista.indexOf(k), j = i + paso;
+    if (i < 0 || j < 0 || j >= lista.length) return;
+    lista.splice(j, 0, lista.splice(i, 1)[0]);
+    aplicarOrden(lista);
+  }
+
+  function barraDeOrden(card, pedido, numero, total) {
+    var barra = crear('div', 'po-mover');
+    barra.appendChild(crear('b', 'po-numero', String(numero)));
+    barra.appendChild(crear('span', 'po-asa', '≡ Arrastrá'));
+    [['▲', -1, 'Subir'], ['▼', 1, 'Bajar']].forEach(function (x) {
+      var b = crear('button', 'po-flecha', x[0]);
+      b.type = 'button';
+      b.setAttribute('aria-label', x[2] + ' el pedido de ' + (pedido.cliente || 'sin nombre'));
+      b.disabled = x[1] < 0 ? numero === 1 : numero === total;
+      b.addEventListener('click', function () { mover(llave(pedido), x[1]); });
+      barra.appendChild(b);
+    });
+    card.insertBefore(barra, card.firstChild);
+  }
+
+  function marcar(id, entregado, boton) {
+    boton.disabled = true;
+    GanaderaSeguimiento.marcarEntrega(datos.fecha, id, entregado).catch(function () {
+      boton.disabled = false;
+      aviso('No se pudo guardar la entrega. Revisá la señal.');
+    });
+  }
+
+  function accionesDeEntrega(card, pedido) {
+    var r = enRuta(pedido);
+    if (!recorridoIniciado() || pedido.entregado) return;
+    if (!r) {
+      if (ruta.tomadaPor === window.driverDeviceId) card.appendChild(crear('p', 'po-nuevo', 'Abrí Ruta armada para sumarlo al recorrido.'));
+      return;
+    }
+    var fila = crear('div', 'po-entrega');
+    var b = crear('button', r.entregado ? 'po-deshacer' : 'po-entregar', r.entregado ? 'Deshacer entrega' : 'Marcar entregado');
+    b.type = 'button';
+    b.addEventListener('click', function () { marcar(r.id, !r.entregado, b); });
+    fila.appendChild(b);
+    if (!r.entregado) fila.appendChild(enlace('po-firma', 'Pedir firma', 'chofer.html?id=' + encodeURIComponent(r.id) + '&volverRuta=' + encodeURIComponent(ruta.id) + '&volverInicio=1'));
+    card.appendChild(fila);
+  }
+
   function localesDe(pedido) {
     var texto = pedido.saleDe.toLowerCase();
     var lista = LOCALES.filter(function (l) { return texto.indexOf(l.toLowerCase()) !== -1; });
@@ -81,12 +175,13 @@
   }
 
   function tarjeta(pedido) {
-    var estado = pedido.entregado ? 'Entregado' : 'Pendiente';
-    var card = crear('article', 'po-card' + (pedido.entregado ? ' entregado' : ''));
+    var hecho = estaEntregado(pedido);
+    var estado = hecho ? 'Entregado' : 'Pendiente';
+    var card = crear('article', 'po-card' + (hecho ? ' entregado' : ''));
 
     var cabeza = crear('div', 'po-head');
     cabeza.appendChild(crear('h2', '', pedido.cliente || 'Sin nombre'));
-    cabeza.appendChild(crear('span', 'po-estado' + (pedido.entregado ? ' ok' : ''), estado));
+    cabeza.appendChild(crear('span', 'po-estado' + (hecho ? ' ok' : ''), estado));
     card.appendChild(cabeza);
 
     var retiro = crear('p', 'po-retiro' + (pedido.saleDe ? '' : ' falta'));
@@ -141,6 +236,7 @@
       acciones.appendChild(enlace('principal', 'Navegar', 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(direccionParaMapa(pedido)), true));
     }
     if (acciones.childNodes.length) card.appendChild(acciones);
+    accionesDeEntrega(card, pedido);
     return card;
   }
 
@@ -176,12 +272,21 @@
       filtros.appendChild(b);
     });
 
-    var visibles = datos.pedidos.filter(function (p) { return elegido === 'Todos' || localesDe(p).indexOf(elegido) !== -1; });
-    var entregados = visibles.filter(function (p) { return p.entregado; }).length;
+    local = elegido;
+    var visibles = visiblesElegidos();
+    var entregados = visibles.filter(estaEntregado).length;
     var pendientes = visibles.length - entregados;
     $('po-resumen').textContent = pendientes + (pendientes === 1 ? ' pendiente · ' : ' pendientes · ') + entregados + (entregados === 1 ? ' entregado' : ' entregados') + ' · actualizado ' + datos.actualizado;
 
-    visibles.forEach(function (p) { lista.appendChild(tarjeta(p)); });
+    var numero = 0;
+    visibles.forEach(function (p) {
+      var card = tarjeta(p);
+      if (!estaEntregado(p)) {
+        card.setAttribute('data-llave', llave(p));
+        barraDeOrden(card, p, ++numero, pendientes);
+      }
+      lista.appendChild(card);
+    });
     if (!visibles.length) lista.appendChild(crear('p', 'po-vacio', elegido === 'Todos' ? 'No hay pedidos cargados para este día.' : 'No hay pedidos para retirar en ' + elegido + ' este día.'));
 
     if (datos.sinFecha) {
@@ -231,7 +336,9 @@
         datos = respuesta;
         guardar('ganadera-clave-pedidos', clave);
         aviso('');
+        escucharRuta();
         dibujar();
+        mapaDelReparto();
       })
       .catch(function () {
         if (numero !== pedidoActual) return;
@@ -244,27 +351,174 @@
       });
   }
 
-  // Sin ruta armada a mano, la pestaña muestra el mapa y el orden recomendado de los pedidos de la planilla.
+  function escucharRuta() {
+    if (rutaDe === datos.fecha) return;
+    if (dejarDeEscuchar) dejarDeEscuchar();
+    ruta = null;
+    rutaDe = datos.fecha;
+    try {
+      dejarDeEscuchar = GanaderaSeguimiento.observar(datos.fecha, function (nueva) {
+        ruta = nueva;
+        if (!datos || datos.fecha !== rutaDe) return;
+        dibujar();
+        mapaDelReparto();
+      });
+    } catch (e) { dejarDeEscuchar = null; }
+  }
+
+  // ---------- Ruta armada: el mapa con las tarjetas del día elegido y un botón ----------
+
   var marco = null;
+  var firmaDelMapa = '';
+  var mapaListo = null; // respuesta del mapa cuando terminó de dibujarse
+  var panelRuta = null;
+
   function ajustarMarco() {
     var cuerpo = marco && marco.contentDocument && marco.contentDocument.body;
     if (cuerpo && cuerpo.offsetHeight) marco.style.height = cuerpo.offsetHeight + 'px';
   }
+
+  function armarPanelRuta() {
+    panelRuta = crear('div', 'rec');
+    ['titulo', 'mapa', 'aviso', 'camionetas', 'empezar', 'navegar', 'nota'].forEach(function (nombre) {
+      var etiqueta = nombre === 'empezar' ? 'button' : nombre === 'navegar' ? 'a' : 'div';
+      panelRuta[nombre] = crear(etiqueta, 'rec-' + nombre);
+      panelRuta.appendChild(panelRuta[nombre]);
+    });
+    panelRuta.empezar.type = 'button';
+    panelRuta.empezar.className += ' primary';
+    panelRuta.empezar.addEventListener('click', function () { empezar(); });
+    panelRuta.navegar.target = '_blank';
+    panelRuta.navegar.rel = 'noopener';
+    panelRuta.navegar.textContent = 'Navegar a la próxima entrega';
+    panelRuta.camionetas.appendChild(crear('p', '', '¿En qué camioneta vas?'));
+    CAMIONETAS.forEach(function (patente) {
+      var b = crear('button', 'po-chip', patente);
+      b.type = 'button';
+      b.setAttribute('data-patente', patente);
+      b.addEventListener('click', function () { elegirCamioneta(patente); dibujarBoton(); });
+      panelRuta.camionetas.appendChild(b);
+    });
+    $('route-app').appendChild(panelRuta);
+  }
+
+  // Se elige cada día; si la oficina ya la cargó en el panel, aparece marcada.
+  function camionetaElegida() {
+    var suya = null;
+    try { suya = JSON.parse(leer('ganadera-camioneta-dia')); } catch (e) {}
+    if (suya && suya.fecha === datos.fecha) return suya.patente;
+    return (ruta && rutaDe === datos.fecha && ruta.vehiculoId) || '';
+  }
+  function elegirCamioneta(patente) { guardar('ganadera-camioneta-dia', JSON.stringify({ fecha: datos.fecha, patente: patente })); }
+
+  function dibujarBoton() {
+    if (!panelRuta || !datos) return;
+    var iniciado = recorridoIniciado();
+    var mio = iniciado && ruta.tomadaPor === window.driverDeviceId;
+    var hoy = datos.fecha === hoyISO();
+    panelRuta.titulo.textContent = fechaLarga(datos.fecha) + (local === 'Todos' ? '' : ' · ' + local);
+    var sinUbicar = mapaListo && mapaListo.sinUbicar.length ? 'No encontré en el mapa: ' + mapaListo.sinUbicar.join(', ') + '.' : '';
+    panelRuta.aviso.textContent = sinUbicar;
+    panelRuta.aviso.hidden = !sinUbicar;
+    var elegida = camionetaElegida();
+    panelRuta.camionetas.hidden = !hoy || iniciado;
+    Array.prototype.forEach.call(panelRuta.camionetas.querySelectorAll('button'), function (b) {
+      var activa = b.getAttribute('data-patente') === elegida;
+      b.classList.toggle('activo', activa);
+      b.setAttribute('aria-pressed', String(activa));
+    });
+    panelRuta.empezar.hidden = mio;
+    panelRuta.empezar.disabled = !hoy || iniciado || !elegida || !mapaListo || !mapaListo.cuantas;
+    panelRuta.empezar.textContent = !hoy ? 'Se empieza el mismo día' : iniciado ? 'En curso en otro celular' : 'Empezar recorrido';
+
+    var proxima = null;
+    if (mio) {
+      visiblesElegidos().some(function (p) {
+        var r = enRuta(p);
+        if (r && !estaEntregado(p) && r.destino) proxima = r.destino;
+        return !!proxima;
+      });
+    }
+    panelRuta.navegar.hidden = !proxima;
+    if (proxima) panelRuta.navegar.href = 'https://www.google.com/maps/dir/?api=1&destination=' + proxima.lat + ',' + proxima.lng;
+
+    var nota = panelRuta.nota;
+    nota.textContent = '';
+    if (mio) nota.appendChild(crear('p', '', 'Recorrido iniciado. Marcá cada entrega en Pedidos.'));
+    var patente = iniciado && ruta.vehiculoId;
+    if (patente) {
+      var linea = crear('p', '', 'Camioneta ' + patente + ' · ');
+      var cambiar = crear('button', 'rec-cambiar', 'cambiar');
+      cambiar.type = 'button';
+      cambiar.addEventListener('click', function () {
+        var otra = CAMIONETAS[(CAMIONETAS.indexOf(patente) + 1) % CAMIONETAS.length];
+        elegirCamioneta(otra);
+        GanaderaSeguimiento.cambiarCamioneta(datos.fecha, otra).catch(function () { aviso('No se pudo cambiar la camioneta.'); });
+      });
+      linea.appendChild(cambiar);
+      nota.appendChild(linea);
+    }
+  }
+
+  async function empezar() {
+    var camioneta = (recorridoIniciado() && ruta.vehiculoId) || camionetaElegida();
+    if (!camioneta) return;
+    var panel = marco && marco.contentWindow && marco.contentWindow.GanaderaPanel;
+    if (!panel) return;
+    panelRuta.empezar.hidden = false;
+    panelRuta.empezar.disabled = true;
+    panelRuta.empezar.textContent = 'Empezando…';
+    try {
+      var recorrido = panel.datosDeRuta();
+      recorrido.camioneta = camioneta;
+      recorrido.iniciar = window.driverDeviceId;
+      recorrido.salida = new Intl.DateTimeFormat('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date());
+      await GanaderaSeguimiento.publicar(recorrido);
+    } catch (e) {
+      dibujarBoton();
+      panelRuta.aviso.textContent = e.message || 'No se pudo empezar. Revisá la señal.';
+      panelRuta.aviso.hidden = false;
+    }
+  }
+
+  window.addEventListener('message', function (e) {
+    if (e.origin !== window.location.origin || !e.data || e.data.tipo !== 'mapa-listo') return;
+    if (!marco || e.source !== marco.contentWindow || !datos || e.data.fecha !== datos.fecha) return;
+    mapaListo = e.data;
+    ajustarMarco();
+    dibujarBoton();
+    // Entró un pedido con el chofer ya en la calle: se suma solo al recorrido.
+    if (recorridoIniciado() && ruta.tomadaPor === window.driverDeviceId &&
+        visiblesElegidos().some(function (p) { return !estaEntregado(p) && !enRuta(p); })) empezar();
+  });
+
   function mapaDelReparto() {
     var rutaVisible = $('tab-ruta').classList.contains('activo');
-    var sinRutaAMano = $('driver-active-content').style.display !== 'block';
-    $('route-app').classList.toggle('con-mapa', sinRutaAMano);
-    if (marco) marco.hidden = !sinRutaAMano;
-    if (marco || !rutaVisible || !sinRutaAMano) return;
-    marco = document.createElement('iframe');
-    marco.className = 'mapa-reparto';
-    marco.title = 'Mapa del reparto';
-    marco.addEventListener('load', function () {
-      if (window.ResizeObserver && marco.contentDocument) new ResizeObserver(ajustarMarco).observe(marco.contentDocument.body);
-      ajustarMarco();
-    });
-    marco.src = 'generar-pedido.html?chofer=1';
-    $('route-app').appendChild(marco);
+    // Las rutas hechas en "Armar ruta a mano" se siguen viendo como antes, solo el día de hoy.
+    var aMano = $('driver-active-content').style.display === 'block' && (!datos || datos.fecha === hoyISO());
+    $('route-app').classList.toggle('con-mapa', !aMano);
+    if (panelRuta) panelRuta.hidden = aMano || !datos;
+    if (aMano || !rutaVisible || !datos) return;
+    if (!panelRuta) armarPanelRuta();
+
+    var llaves = visiblesElegidos().filter(function (p) { return !estaEntregado(p); }).map(llave);
+    var firma = datos.fecha + '|' + llaves.join('~');
+    if (firma !== firmaDelMapa) {
+      firmaDelMapa = firma;
+      mapaListo = null;
+      guardar('ganadera-ruta-chofer', JSON.stringify({ fecha: datos.fecha, llaves: llaves }));
+      if (marco) marco.remove();
+      marco = document.createElement('iframe');
+      marco.className = 'mapa-reparto';
+      marco.title = 'Mapa del recorrido';
+      marco.addEventListener('load', function () {
+        if (window.ResizeObserver && this.contentDocument) new ResizeObserver(ajustarMarco).observe(this.contentDocument.body);
+        ajustarMarco();
+      });
+      marco.src = 'generar-pedido.html?chofer=1&fecha=' + datos.fecha;
+      panelRuta.mapa.appendChild(marco);
+    }
+    dibujarBoton();
   }
 
   function verPestana(nombre) {
@@ -275,7 +529,7 @@
     $('tab-ruta').classList.toggle('activo', !enPedidos);
     $('tab-pedidos').setAttribute('aria-pressed', String(enPedidos));
     $('tab-ruta').setAttribute('aria-pressed', String(!enPedidos));
-    $('order-id-label').textContent = enPedidos ? 'pedidos' : 'ruta de hoy';
+    $('order-id-label').textContent = enPedidos ? 'pedidos' : 'ruta';
     guardar('ganadera-pestana', enPedidos ? 'pedidos' : 'ruta');
     mapaDelReparto();
     // El mapa de la ruta se dibuja mal si estaba oculto: se vuelve a medir al mostrarlo.
@@ -358,9 +612,16 @@
 
   $('po-actualizar').addEventListener('click', cargar);
 
+  if (window.Sortable) {
+    Sortable.create($('po-lista'), {
+      handle: '.po-asa', draggable: '.po-card[data-llave]', animation: 150,
+      onEnd: function () { aplicarOrden(llavesEnPantalla()); }
+    });
+  }
+
   // Se actualiza cada vez que alguien entra: al abrir la app y al volver a ella.
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden && clave && !$('orders-app').hidden) cargar();
+    if (!document.hidden && clave) cargar();
   });
 
   verPestana(leer('ganadera-pestana'));
