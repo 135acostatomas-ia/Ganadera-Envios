@@ -14,6 +14,7 @@
   var estado = { clave: leer('ganadera-clave-pedidos'), modo: 'hoy', fecha: '', filtro: 'todos', datos: null, plan: null };
   var ubicaciones = leerJSON('ganadera-ubicaciones') || {};
   var pedidoActual = 0;
+  var esChofer = /(^| )chofer( |$)/.test(document.documentElement.className);
   var mapa = null;
   var capa = null;
 
@@ -531,10 +532,93 @@
       cuerpo.appendChild(det);
     }
     var acciones = crear('div', 'acciones');
-    if (p.telefono) acciones.appendChild(enlace('boton mini', 'WhatsApp', 'https://wa.me/549' + p.telefono));
+    // En el celular del chofer abre WhatsApp; en la computadora solo copia (WhatsApp Web molesta).
+    if (p.telefono && esChofer) acciones.appendChild(enlace('boton mini', 'WhatsApp', 'https://wa.me/549' + p.telefono));
+    else if (p.telefono) {
+      var numero = crear('button', 'mini', 'Copiar WhatsApp');
+      numero.type = 'button';
+      numero.addEventListener('click', function () { copiar('+549' + p.telefono, numero, 'Número copiado ✓', cuerpo); });
+      acciones.appendChild(numero);
+    }
+    if (!esChofer && !p.entregado && item.nodo != null && fechaElegida() >= fechaISO(0)) {
+      var seguimiento = crear('button', 'mini', 'Copiar seguimiento');
+      seguimiento.type = 'button';
+      seguimiento.addEventListener('click', function () { compartir(p, seguimiento, cuerpo); });
+      acciones.appendChild(seguimiento);
+    }
     var ver = enlaceFila(p);
     if (ver) acciones.appendChild(ver);
     cuerpo.appendChild(acciones);
+  }
+
+  // ---------- Copiar y seguimiento ----------
+
+  function nota(cuerpo, texto) {
+    var p = cuerpo.querySelector('.nota-copia');
+    if (!p) { p = crear('p', 'nota-copia'); cuerpo.appendChild(p); }
+    p.textContent = texto;
+    return p;
+  }
+
+  function copiar(texto, boton, listo, cuerpo) {
+    var intento = navigator.clipboard ? navigator.clipboard.writeText(texto) : Promise.reject(new Error('sin portapapeles'));
+    return intento.then(function () { boton.textContent = listo; return true; }).catch(function () {
+      var p = nota(cuerpo, 'No se pudo copiar solo. Copialo de acá:');
+      var campo = crear('textarea');
+      campo.readOnly = true;
+      campo.value = texto;
+      p.appendChild(campo);
+      campo.select();
+      return false;
+    });
+  }
+
+  function reloj(minutos) { return minutos == null ? '' : hhmm(minutos); }
+
+  async function compartir(pedido, boton, cuerpo) {
+    var camioneta = $('camioneta').value;
+    if (!camioneta) {
+      nota(cuerpo, 'Primero elegí la camioneta, arriba de todo.');
+      $('camioneta').focus();
+      return;
+    }
+    if (estado.filtro !== 'todos') { nota(cuerpo, 'Para compartir el seguimiento elegí "Un chofer (todo)".'); return; }
+    var plan = estado.plan, fecha = fechaElegida();
+    var entregas = plan.paradas.filter(function (x) { return x.tipo === 'entrega'; });
+    var retiro = plan.paradas.filter(function (x) { return x.tipo === 'retiro'; })[0];
+    var punto = RETIROS[retiro ? retiro.punto : 'talar'];
+    boton.disabled = true;
+    boton.textContent = 'Preparando…';
+    try {
+      var numeroDe = await GanaderaSeguimiento.publicar({
+        fecha: fecha,
+        camioneta: camioneta,
+        salida: $('salida').value || '09:00',
+        minutos: Number($('minutos').value) || 10,
+        origen: { lat: punto.lat, lng: punto.lng, direccion: punto.direccion },
+        entregados: plan.items.filter(function (i) { return i.pedido.entregado; }).map(function (i) { return i.pedido; }),
+        paradas: entregas.map(function (x) {
+          var q = x.item.pedido;
+          return {
+            pedido: q,
+            destino: { lat: x.item.punto.lat, lng: x.item.punto.lng, direccion: q.direccion.replace(/\s+/g, ' ') + (q.localidad ? ', ' + q.localidad : '') },
+            horarioDesde: reloj(x.item.franja.desde),
+            horarioHasta: reloj(x.item.franja.hasta),
+            comentarios: [q.franja, q.observaciones].filter(Boolean).join('. '),
+            eta: new Date(fecha + 'T00:00:00').getTime() + Math.round(x.hora) * 60000
+          };
+        })
+      });
+      var url = new URL('cliente.html?id=' + encodeURIComponent(numeroDe(pedido)), window.location.href).href;
+      boton.disabled = false;
+      boton.textContent = 'Copiar seguimiento';
+      var copiado = await copiar('Seguimiento de tu pedido · Ganadera Panamericana\n' + url, boton, 'Seguimiento copiado ✓', cuerpo);
+      if (copiado) nota(cuerpo, 'Pegalo en el chat del cliente. Va a ver la camioneta cuando el chofer toque "Iniciar recorrido" y sea la próxima entrega.');
+    } catch (e) {
+      boton.disabled = false;
+      boton.textContent = 'Copiar seguimiento';
+      nota(cuerpo, e.message || 'No se pudo crear el seguimiento.');
+    }
   }
 
   function dibujarMapa(plan) {
@@ -699,6 +783,12 @@
     b.addEventListener('click', function () { estado.filtro = b.dataset.filtro; marcarControles(); recalcular(); });
   });
   $('salida').addEventListener('change', recalcular);
+  $('camioneta').value = leer('ganadera-camioneta');
+  $('camioneta').addEventListener('change', function () {
+    var elegida = $('camioneta').value;
+    guardar('ganadera-camioneta', elegida);
+    if (elegida && !esChofer) GanaderaSeguimiento.cambiarCamioneta(fechaElegida(), elegida).catch(function () { mostrarAviso('No se pudo cambiar la camioneta. Probá de nuevo.'); });
+  });
   $('minutos').addEventListener('change', recalcular);
   // Se actualiza cada vez que alguien entra: al abrir la página y al volver a ella.
   document.addEventListener('visibilitychange', function () {

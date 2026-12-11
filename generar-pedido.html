@@ -65,6 +65,10 @@
   .acciones{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
   .pie{font-size:13px;color:var(--suave);text-align:center;margin:4px 0 0}
   @media (max-width:900px){body{padding:10px}.columnas{grid-template-columns:minmax(0,1fr)}#mapa{height:300px}}
+  select{min-height:44px;border:1px solid #c9d0e2;border-radius:10px;padding:0 10px;font:400 15px 'Lato',sans-serif;color:var(--tinta);background:#fff}
+  .nota-copia{margin-top:6px!important;font-weight:700;color:var(--navy)!important}
+  .nota-copia textarea{display:block;width:100%;min-height:64px;margin-top:4px;font:400 13px 'Lato',sans-serif}
+  .chofer .solo-oficina{display:none}
   .chofer body{padding:0;background:transparent}
   .chofer header{padding:10px 12px}.chofer .marca img,.chofer .marca h1,.chofer .pie{display:none}
   .chofer .marca .sub{font-weight:700;font-size:15px;color:var(--navy)}
@@ -103,6 +107,7 @@
         <button type="button" data-filtro="todos">Un chofer (todo)</button>
         <button type="button" data-filtro="talar">Solo Talar</button>
         <button type="button" data-filtro="brown">Solo Brown</button>
+        <label class="solo-oficina">Camioneta <select id="camioneta"><option value="">Elegir…</option><option>AD916CR</option><option>AD878VB</option></select></label>
         <label>Sale a las <input type="time" id="salida" value="09:00"></label>
         <label>Min. por entrega <input type="number" id="minutos" min="1" max="60" value="10" style="width:80px"></label>
       </div>
@@ -127,11 +132,14 @@
           <div id="paradas"></div>
         </section>
       </div>
-      <p class="pie">Los pedidos se cargan y se corrigen en la planilla. ¿Necesitás seguimiento para el cliente o firma de entrega? <a href="ruta-manual.html">Armar ruta a mano</a></p>
+      <p class="pie">Los pedidos se cargan y se corrigen en la planilla. ¿Un envío que no está en la planilla? <a href="ruta-manual.html">Armar ruta a mano</a></p>
     </main>
   </div>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="panel-seguimiento.js"></script>
 <script src="panel.js"></script>
 </body>
 </html>

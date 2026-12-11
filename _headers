@@ -15,5 +15,7 @@
 # Panel de reparto
 /panel.js
   Cache-Control: no-cache, max-age=0, must-revalidate
+/panel-seguimiento.js
+  Cache-Control: no-cache, max-age=0, must-revalidate
 /ruta-manual.html
   Cache-Control: no-cache, max-age=0, must-revalidate

@@ -664,7 +664,7 @@
       var actions=delivered?'<span class="locked-action">✓ Entrega cerrada</span>':(canManage?(driverReorderMode?reorderActions:regularActions):'<span class="locked-action">'+(driverRoute.estadoRuta==='en_curso'?'En curso en otro celular':'Tocá “Iniciar recorrido”')+'</span>');
       card.innerHTML='<div class="driver-lead"><div class="driver-number">'+(delivered?'✓':pendingNumber)+'</div>'+(delivered?'':'<button type="button" class="drag-handle" aria-label="Arrastrar entrega '+pendingNumber+'">≡ '+pendingNumber+'</button>')+'</div><div><h2>'+driverEscape(order.id)+' · '+driverEscape(order.cliente)+'</h2>'+
         '<div class="driver-address">'+driverEscape(order.destino.direccion)+'</div><div class="driver-details">'+(order.referencia?'<span class="driver-tag">Ref. '+driverEscape(order.referencia)+'</span>':'')+statusTag+
-        '<span class="driver-tag">'+driverEscape(order.horarioDesde)+'–'+driverEscape(order.horarioHasta)+'</span>'+phone+'<span class="driver-tag">'+driverDuration(driverServiceSeconds())+' de entrega</span></div>'+comments+'</div>'+
+        (order.horarioDesde||order.horarioHasta?'<span class="driver-tag">'+driverEscape(order.horarioDesde)+'–'+driverEscape(order.horarioHasta)+'</span>':'')+phone+'<span class="driver-tag">'+driverDuration(driverServiceSeconds())+' de entrega</span></div>'+comments+'</div>'+
         '<div class="driver-card-actions">'+actions+'</div>';
       card.querySelectorAll('[data-action]').forEach(function(button){
         button.addEventListener('click',function(){driverMove(index,button.getAttribute('data-action'));});
