@@ -148,12 +148,12 @@
     var ruta = (await base().ref('rutas/' + idRuta(fecha)).once('value')).val();
     if (!ruta) return null;
     var paradas = lista(ruta.pedidos).sort(function (a, b) { return (a.orden || 0) - (b.orden || 0); });
-    var estados = await Promise.all(paradas.map(function (s) { return base().ref('pedidos/' + s.pedidoId + '/estado').once('value'); }));
+    var ids = ruta.ids || {}, claves = Object.keys(ids);
+    var estados = await Promise.all(claves.map(function (k) { return base().ref('pedidos/' + ids[k] + '/estado').once('value'); }));
     var porLlave = {};
-    Object.keys(ruta.ids || {}).forEach(function (k) {
-      paradas.forEach(function (s, i) {
-        if (s.pedidoId === ruta.ids[k]) porLlave[k] = { id: s.pedidoId, entregado: estados[i].val() === 'entregado', destino: s.destino };
-      });
+    claves.forEach(function (k, i) {
+      var parada = paradas.filter(function (s) { return s.pedidoId === ids[k]; })[0];
+      porLlave[k] = { id: ids[k], entregado: estados[i].val() === 'entregado', enRecorrido: !!parada, destino: parada && parada.destino };
     });
     return { id: idRuta(fecha), estadoRuta: ruta.estadoRuta, tomadaPor: ruta.tomadaPor, vehiculoId: ruta.vehiculoId || '', pedidos: porLlave, paradas: paradas };
   }
@@ -185,17 +185,23 @@
     await base().ref().update(cambios);
   }
 
-  async function marcarEntrega(fecha, id, entregado) {
+  // Número de pedido para firmar. Si no está en el recorrido (dirección que no aparece
+  // en el mapa, pedido recién cargado) se crea en el momento, así nadie queda sin firma.
+  async function prepararFirma(fecha, pedido) {
+    var ruta = 'rutas/' + idRuta(fecha), k = llave(pedido);
+    var id = (await base().ref(ruta + '/ids/' + k).once('value')).val();
+    if (id) return id;
+    id = await reservarNumero();
     var cambios = {};
-    cambios['pedidos/' + id + '/estado'] = entregado ? 'entregado' : 'pendiente';
-    cambios['pedidos/' + id + '/entrega'] = entregado ? { confirmado: true, hora: Date.now(), fuente: 'boton' } : null;
-    if (entregado) cambios['pedidos/' + id + '/posicion'] = null;
-    cambios['rutas/' + idRuta(fecha) + '/actualizada'] = Date.now();
+    cambios['pedidos/' + id] = { cliente: pedido.cliente || 'Cliente', telefono: pedido.telefono || '', rutaId: idRuta(fecha), creado: Date.now(), estado: 'pendiente', whatsappOptIn: false };
+    cambios[ruta + '/ids/' + k] = id;
+    cambios[ruta + '/actualizada'] = Date.now();
     await base().ref().update(cambios);
+    return id;
   }
 
   global.GanaderaSeguimiento = {
     llave: llave, publicar: publicar, cambiarCamioneta: cambiarCamioneta,
-    observar: observar, reordenar: reordenar, marcarEntrega: marcarEntrega
+    observar: observar, reordenar: reordenar, prepararFirma: prepararFirma
   };
 })(window);

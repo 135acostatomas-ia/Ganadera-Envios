@@ -20,6 +20,8 @@
   var datos = null;
   var pedidoActual = 0;
   var abiertos = {}; // pedidos que el chofer dejó desplegados
+  var ampliadas = {}; // tarjetas que el chofer abrió
+  var presionadoEn = 0, soltadoEn = 0; // para no abrir la tarjeta al terminar de arrastrarla
 
   var $ = function (id) { return document.getElementById(id); };
 
@@ -112,43 +114,77 @@
     aplicarOrden(lista);
   }
 
-  function barraDeOrden(card, pedido, numero, total) {
-    var barra = crear('div', 'po-mover');
-    barra.appendChild(crear('b', 'po-numero', String(numero)));
-    barra.appendChild(crear('span', 'po-asa', '≡ Arrastrá'));
+  function flechas(pedido, numero, total) {
+    var caja = crear('div', 'po-flechas');
     [['▲', -1, 'Subir'], ['▼', 1, 'Bajar']].forEach(function (x) {
       var b = crear('button', 'po-flecha', x[0]);
       b.type = 'button';
       b.setAttribute('aria-label', x[2] + ' el pedido de ' + (pedido.cliente || 'sin nombre'));
       b.disabled = x[1] < 0 ? numero === 1 : numero === total;
       b.addEventListener('click', function () { mover(llave(pedido), x[1]); });
-      barra.appendChild(b);
+      caja.appendChild(b);
     });
-    card.insertBefore(barra, card.firstChild);
+    return caja;
   }
 
-  function marcar(id, entregado, boton) {
+  // La tarjeta cerrada: lo justo para ordenar el recorrido. Al tocarla se abre.
+  function envolver(card, pedido, numero, total) {
+    var id = datos.fecha + '|' + llave(pedido);
+    var hecho = estaEntregado(pedido);
+    var cuerpo = crear('div', 'po-cuerpo');
+    while (card.firstChild) cuerpo.appendChild(card.firstChild);
+
+    var fila = crear('div', 'po-fila');
+    var abrir = crear('button', 'po-abrir');
+    abrir.type = 'button';
+    abrir.appendChild(crear('b', 'po-numero', hecho ? '✓' : String(numero)));
+    var texto = crear('span', 'po-corta');
+    texto.appendChild(crear('strong', '', pedido.cliente || 'Sin nombre'));
+    texto.appendChild(crear('span', pedido.direccion ? '' : 'falta', (pedido.direccion || 'Falta la dirección').replace(/\s+/g, ' ')));
+    texto.appendChild(crear('small', '', [hecho ? 'Entregado' : '', pedido.saleDe ? localesDe(pedido).join(' y ') : 'Sin retiro', pedido.franja].filter(Boolean).join(' · ')));
+    abrir.appendChild(texto);
+    fila.appendChild(abrir);
+    if (!hecho) fila.appendChild(flechas(pedido, numero, total));
+
+    function mostrar() {
+      cuerpo.hidden = !ampliadas[id];
+      card.classList.toggle('abierta', !!ampliadas[id]);
+      abrir.setAttribute('aria-expanded', String(!!ampliadas[id]));
+    }
+    abrir.addEventListener('pointerdown', function () { presionadoEn = Date.now(); });
+    abrir.addEventListener('click', function (e) {
+      var teclado = e.detail === 0;
+      if (!teclado && (Date.now() - presionadoEn > 700 || Date.now() - soltadoEn < 400)) return;
+      ampliadas[id] = !ampliadas[id];
+      mostrar();
+    });
+    card.appendChild(fila);
+    card.appendChild(cuerpo);
+    mostrar();
+  }
+
+  function firmar(pedido, boton) {
     boton.disabled = true;
-    GanaderaSeguimiento.marcarEntrega(datos.fecha, id, entregado).catch(function () {
+    var rutaId = ruta.id;
+    GanaderaSeguimiento.prepararFirma(datos.fecha, pedido).then(function (id) {
+      window.location.href = 'chofer.html?id=' + encodeURIComponent(id) + '&volverRuta=' + encodeURIComponent(rutaId) + '&volverInicio=1&firma=1';
+    }).catch(function () {
       boton.disabled = false;
-      aviso('No se pudo guardar la entrega. Revisá la señal.');
+      aviso('No se pudo abrir la firma. Revisá la señal.');
     });
   }
 
+  // La entrega se confirma únicamente con la firma del cliente.
   function accionesDeEntrega(card, pedido) {
-    var r = enRuta(pedido);
-    if (!recorridoIniciado() || pedido.entregado) return;
-    if (!r) {
-      if (ruta.tomadaPor === window.driverDeviceId) card.appendChild(crear('p', 'po-nuevo', 'Abrí Ruta armada para sumarlo al recorrido.'));
+    if (estaEntregado(pedido) || datos.fecha !== hoyISO()) return;
+    if (!recorridoIniciado()) {
+      card.appendChild(crear('p', 'po-nota', 'Para firmar la entrega, empezá el recorrido en Ruta armada.'));
       return;
     }
-    var fila = crear('div', 'po-entrega');
-    var b = crear('button', r.entregado ? 'po-deshacer' : 'po-entregar', r.entregado ? 'Deshacer entrega' : 'Marcar entregado');
+    var b = crear('button', 'po-entregar', 'Firmar entrega');
     b.type = 'button';
-    b.addEventListener('click', function () { marcar(r.id, !r.entregado, b); });
-    fila.appendChild(b);
-    if (!r.entregado) fila.appendChild(enlace('po-firma', 'Pedir firma', 'chofer.html?id=' + encodeURIComponent(r.id) + '&volverRuta=' + encodeURIComponent(ruta.id) + '&volverInicio=1'));
-    card.appendChild(fila);
+    b.addEventListener('click', function () { firmar(pedido, b); });
+    card.appendChild(b);
   }
 
   function localesDe(pedido) {
@@ -279,12 +315,12 @@
     $('po-resumen').textContent = pendientes + (pendientes === 1 ? ' pendiente · ' : ' pendientes · ') + entregados + (entregados === 1 ? ' entregado' : ' entregados') + ' · actualizado ' + datos.actualizado;
 
     var numero = 0;
+    $('po-ayuda').hidden = pendientes < 2;
     visibles.forEach(function (p) {
       var card = tarjeta(p);
-      if (!estaEntregado(p)) {
-        card.setAttribute('data-llave', llave(p));
-        barraDeOrden(card, p, ++numero, pendientes);
-      }
+      var hecho = estaEntregado(p);
+      if (!hecho) card.setAttribute('data-llave', llave(p));
+      envolver(card, p, hecho ? 0 : ++numero, pendientes);
       lista.appendChild(card);
     });
     if (!visibles.length) lista.appendChild(crear('p', 'po-vacio', elegido === 'Todos' ? 'No hay pedidos cargados para este día.' : 'No hay pedidos para retirar en ' + elegido + ' este día.'));
@@ -444,7 +480,7 @@
 
     var nota = panelRuta.nota;
     nota.textContent = '';
-    if (mio) nota.appendChild(crear('p', '', 'Recorrido iniciado. Marcá cada entrega en Pedidos.'));
+    if (mio) nota.appendChild(crear('p', '', 'Recorrido iniciado. Cada entrega se firma en Pedidos.'));
     var patente = iniciado && ruta.vehiculoId;
     if (patente) {
       var linea = crear('p', '', 'Camioneta ' + patente + ' · ');
@@ -488,8 +524,8 @@
     ajustarMarco();
     dibujarBoton();
     // Entró un pedido con el chofer ya en la calle: se suma solo al recorrido.
-    if (recorridoIniciado() && ruta.tomadaPor === window.driverDeviceId &&
-        visiblesElegidos().some(function (p) { return !estaEntregado(p) && !enRuta(p); })) empezar();
+    var sumados = visiblesElegidos().filter(function (p) { var r = enRuta(p); return !estaEntregado(p) && r && r.enRecorrido; }).length;
+    if (recorridoIniciado() && ruta.tomadaPor === window.driverDeviceId && e.data.cuantas > sumados) empezar();
   });
 
   function mapaDelReparto() {
@@ -612,11 +648,21 @@
 
   $('po-actualizar').addEventListener('click', cargar);
 
+  // Con el dedo: mantener apretada la tarjeta 2 segundos y arrastrar, como un ícono del celular.
   if (window.Sortable) {
     Sortable.create($('po-lista'), {
-      handle: '.po-asa', draggable: '.po-card[data-llave]', animation: 150,
-      onEnd: function () { aplicarOrden(llavesEnPantalla()); }
+      draggable: '.po-card[data-llave]', filter: '.po-flechas, .po-cuerpo a, .po-cuerpo summary, .po-entregar', preventOnFilter: false,
+      delay: 2000, delayOnTouchOnly: true, touchStartThreshold: 8,
+      forceFallback: true, fallbackTolerance: 4, animation: 180,
+      chosenClass: 'po-elegida', ghostClass: 'po-hueco',
+      scroll: true, forceAutoScrollFallback: true, scrollSensitivity: 90, scrollSpeed: 14,
+      onChoose: function () { if (navigator.vibrate) navigator.vibrate(40); },
+      onEnd: function (e) {
+        soltadoEn = Date.now();
+        if (e.oldIndex !== e.newIndex) aplicarOrden(llavesEnPantalla());
+      }
     });
+    $('po-lista').addEventListener('contextmenu', function (e) { e.preventDefault(); });
   }
 
   // Se actualiza cada vez que alguien entra: al abrir la app y al volver a ella.

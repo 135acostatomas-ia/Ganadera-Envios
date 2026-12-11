@@ -64,11 +64,25 @@
   .rec-camionetas{margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}.rec-camionetas p{width:100%;margin:0;font-weight:900}.rec-camionetas button{min-height:48px;flex:1}.rec-camionetas p{font-size:14px}
   .rec-navegar{display:flex;align-items:center;justify-content:center;min-height:52px;margin-top:10px;border-radius:6px;background:var(--blue);color:#fff;font-weight:900;text-decoration:none;text-transform:uppercase;font-size:13px}
   .rec-nota p{margin:8px 0 0;font-size:13px;text-align:center}.rec-cambiar{border:0;background:none;color:var(--blue);text-decoration:underline;font-size:13px;min-height:32px;cursor:pointer}
-  .po-mover{display:flex;align-items:center;gap:8px;margin-bottom:10px}.po-numero{width:30px;height:30px;border-radius:50%;background:var(--navy-dark);color:#fff;display:flex;align-items:center;justify-content:center;flex:none}
-  .po-asa{flex:1;min-height:40px;display:flex;align-items:center;justify-content:center;border:1px dashed var(--grey-300);border-radius:6px;font-size:12px;font-weight:700;color:#6b6b6b;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
-  .po-flecha{width:44px;height:40px;border:1px solid var(--grey-300);border-radius:6px;background:#fff;color:var(--navy-dark);cursor:pointer}.po-flecha:disabled{opacity:.3}
-  .po-entrega{display:flex;gap:8px;margin-top:8px;align-items:center}.po-entregar{flex:1;min-height:46px;border:0;border-radius:6px;background:#1a7a41;color:#fff;font-weight:900;text-transform:uppercase;font-size:12px;cursor:pointer}
-  .po-deshacer{min-height:40px;padding:0 12px;border:1px solid var(--grey-300);border-radius:6px;background:#fff;font-size:12px;cursor:pointer}.po-firma{font-size:13px;color:var(--blue);padding:8px}.po-nuevo{margin:8px 0 0;font-size:13px;color:#7a4a00;font-weight:700}
+.po-fila{display:flex;align-items:center;gap:8px}
+  .po-abrir{flex:1;min-width:0;display:flex;align-items:center;gap:10px;border:0;background:none;padding:0;text-align:left;font-family:inherit;color:inherit;cursor:pointer;min-height:56px}
+  .po-numero{width:28px;height:28px;border-radius:50%;background:var(--navy-dark);color:#fff;display:flex;align-items:center;justify-content:center;flex:none;font-size:13px}
+  .po-card.entregado .po-numero{background:#1a7a41}
+  .po-corta{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+  .po-corta>*{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .po-corta strong{font-size:15px;color:var(--navy-dark)}.po-corta span{font-size:13px;color:#222}.po-corta span.falta{color:var(--red)}.po-corta small{font-size:11px;font-weight:700;color:#6b6b6b;text-transform:uppercase}
+  .po-flechas{display:flex;flex-direction:column;gap:3px;flex:none}
+  .po-flecha{width:42px;height:29px;border:1px solid var(--grey-300);border-radius:6px;background:#fff;color:var(--navy-dark);cursor:pointer;font-size:11px}.po-flecha:disabled{opacity:.3}
+  .po-cuerpo{border-top:1px solid var(--grey-300);margin-top:8px;padding-top:10px}.po-cuerpo[hidden],.po-ayuda[hidden]{display:none}
+  .po-entregar{width:100%;min-height:48px;margin-top:8px;border:0;border-radius:6px;background:#1a7a41;color:#fff;font-weight:900;text-transform:uppercase;font-size:13px;cursor:pointer}
+  .po-card .po-nota{margin:10px 0 0;font-size:12px;color:#6b6b6b;text-align:center}
+  .po-ayuda{margin:0 0 8px;font-size:12px;color:#6b6b6b;text-align:center}
+  .po-card{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
+  .po-card.po-elegida{border-color:var(--blue);box-shadow:0 10px 26px rgba(6,28,93,.35);transform:scale(1.03)}
+  .po-card.po-hueco{opacity:.35;border-style:dashed}.po-card.sortable-fallback{opacity:.97!important}
+  .solo-firma canvas#sig{height:220px}
+  .solo-firma #map,.solo-firma #delivery-stats,.solo-firma .actions,.solo-firma #destino-hint{display:none!important}
+  #sig-cliente{margin:0 0 8px;font-size:18px;font-weight:900;color:var(--navy-dark)}#sig-cliente:empty{display:none}
   .route-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:16px;}
   .route-heading h1{font-family:var(--font-title);font-size:24px;color:var(--navy-dark);margin:0 0 4px;}
   .route-heading p{font-size:12px;color:var(--grey-100);margin:0;}
@@ -161,8 +175,8 @@
   .po-card .po-retiro.falta{color:var(--red);font-weight:700;}
   .po-barra{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;color:var(--grey);}
   .po-aviso{margin:0 0 12px;padding:10px 12px;border-radius:7px;background:#fdece2;color:#9c1c1c;font-size:13px;font-weight:700;}
-  .po-lista{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;align-items:start;}
-  .po-card{background:#fff;border:1px solid var(--grey-300);border-radius:12px;padding:14px;overflow-wrap:anywhere;}
+  .po-lista{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:8px;align-items:start;}
+  .po-card{background:#fff;border:1px solid var(--grey-300);border-radius:12px;padding:5px 10px;overflow-wrap:anywhere;}
   .po-card p{margin:0;}
   .po-card.entregado{background:#f3fbf6;border-color:#8dd5a7;opacity:.75;}
   .po-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px;}
@@ -231,7 +245,8 @@
       <div class="po-filtros" id="po-filtros"></div>
       <div class="po-barra"><span id="po-resumen" role="status"></span><button type="button" class="po-boton" id="po-actualizar">Actualizar</button></div>
       <p class="po-aviso" id="po-aviso" role="alert" hidden></p>
-      <div class="po-lista" id="po-lista"></div>
+      <p class="po-ayuda" id="po-ayuda" hidden>Mantené apretada una tarjeta 2 segundos para moverla.</p>
+    <div class="po-lista" id="po-lista"></div>
       <p class="po-sin-fecha" id="po-sin-fecha" hidden></p>
     </div>
   </section>
@@ -279,6 +294,7 @@
 
     <div class="delivery-box" id="delivery-box">
       <p class="title">Confirmación de entrega</p>
+      <p id="sig-cliente"></p>
       <canvas id="sig" width="600" height="110"></canvas>
       <div class="sig-actions">
         <button class="ghost" id="btn-clear-sig">Borrar firma</button>
@@ -322,10 +338,14 @@
     document.getElementById('order-id-label').textContent=permanentDriverMode?'ruta de hoy':'ruta: '+routeId;
   }else{
     document.getElementById('order-id-label').textContent='pedido: '+orderId;
+    // Desde las tarjetas se llega directo a firmar, sin mapa ni navegación.
+    var soloFirma=params.get('firma')==='1';
+    if(soloFirma){document.getElementById('app').classList.add('solo-firma');document.getElementById('sig').height=240;}
     if(returnRouteId||returnToPermanent){
       var backToRoute=document.getElementById('back-to-route');
       backToRoute.href=returnToPermanent?'chofer.html':'chofer.html?ruta='+encodeURIComponent(returnRouteId);
       backToRoute.style.display='inline-block';
+      if(soloFirma)backToRoute.textContent='← Volver a los pedidos';
     }
   }
 
@@ -414,6 +434,7 @@
   if(configured&&orderId&&!routeId){
     db.ref('pedidos/'+orderId).on('value',function(snap){
       var order=snap.val();
+      if(order)document.getElementById('sig-cliente').textContent=order.cliente||'';
       if(!order){shareSession++;navigation.sharingStopped();if(watchId!==null)navigator.geolocation.clearWatch(watchId);watchId=null;sharing=false;document.getElementById('destino-hint').textContent='Este pedido no existe.';return;}
       if(order.estado==='entregado'||(order.entrega&&order.entrega.confirmado)){lockDeliveredOrder(order);return;}
       var previousDestination=destino?destino.lat+','+destino.lng:'';
