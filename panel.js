@@ -4,12 +4,14 @@
   'use strict';
 
   var API = 'https://n8n.marcostudio.link/webhook/ganadera-envios-pedidos';
+  var API_CAMIONETAS = 'https://n8n.marcostudio.link/webhook/ganadera-envios-camionetas';
   var ZONA_HORARIA = 'America/Argentina/Buenos_Aires';
   var RETIROS = {
     talar: { nombre: 'Talar', marca: 'T', direccion: 'Yrigoyen 1815, El Talar', lat: -34.46729, lng: -58.64765 },
     brown: { nombre: 'Brown', marca: 'B', direccion: 'Alte. Brown 2905, Villa Ballester', lat: -34.55087, lng: -58.55666 }
   };
   var MIN_RETIRO = 10;
+  var MARGEN_MAPA = { paddingTopLeft: [50, 44], paddingBottomRight: [50, 30] }; // lugar para el cartel de la camioneta
 
   var estado = { clave: leer('ganadera-clave-pedidos'), modo: 'hoy', fecha: '', filtro: 'todos', datos: null, plan: null };
   var ubicaciones = leerJSON('ganadera-ubicaciones') || {};
@@ -17,6 +19,10 @@
   var esChofer = /(^| )chofer( |$)/.test(document.documentElement.className);
   var mapa = null;
   var capa = null;
+  var capaCamionetas = null;
+  var camionetas = [];
+  var errorGPS = false;
+  var consultandoGPS = false;
 
   function $(id) { return document.getElementById(id); }
   function leer(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
@@ -668,6 +674,7 @@
       mapa = L.map('mapa', { attributionControl: true }).setView([-34.52, -58.55], 11);
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(mapa);
       capa = L.layerGroup().addTo(mapa);
+      capaCamionetas = L.layerGroup().addTo(mapa);
     }
     mapa.invalidateSize();
     capa.clearLayers();
@@ -693,7 +700,9 @@
       });
       limites.push([item.punto.lat, item.punto.lng]);
     });
-    if (limites.length > 1) mapa.fitBounds(limites, { padding: [30, 30] });
+    dibujarCamionetas();
+    camionetasVisibles().forEach(function (c) { limites.push([c.lat, c.lng]); });
+    if (limites.length > 1) mapa.fitBounds(limites, MARGEN_MAPA);
     var linea = plan.paradas.map(function (p) { return p.tipo === 'retiro' ? RETIROS[p.punto] : p.item.punto; });
     if (linea.length < 2) return;
     var capaActual = capa, turno = pedidoActual, planActual = plan;
@@ -704,6 +713,79 @@
       .then(function (coords) {
         if (turno === pedidoActual && estado.plan === planActual) L.polyline(coords, { color: '#d92b2b', weight: 4, opacity: 0.8 }).addTo(capaActual);
       });
+  }
+
+  // ---------- Camionetas (GPS) ----------
+
+  // Son las posiciones de este momento: solo tienen sentido mirando el día de hoy.
+  function camionetasVisibles() {
+    return !esChofer && estado.clave && fechaElegida() === fechaISO(0) ? camionetas : [];
+  }
+
+  function horaDe(ms) {
+    return new Intl.DateTimeFormat('es-AR', { timeZone: ZONA_HORARIA, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(ms));
+  }
+
+  function estadoCamioneta(c) {
+    var min = c.hora ? Math.max(0, Math.round((Date.now() - c.hora) / 60000)) : null;
+    var vieja = min == null || min > 30;
+    var andando = !vieja && c.kmh >= 5;
+    var texto = vieja ? 'Sin señal reciente' : andando ? 'En marcha · ' + c.kmh + ' km/h' : 'Detenida';
+    if (min != null) texto += vieja ? ' · última a las ' + horaDe(c.hora) : min < 1 ? ' · recién' : ' · hace ' + min + ' min';
+    return { texto: texto, clase: vieja ? 'sin-senal' : andando ? 'andando' : 'detenida' };
+  }
+
+  function dibujarCamionetas() {
+    var lista = camionetasVisibles();
+    var caja = $('camionetas');
+    caja.textContent = '';
+    caja.hidden = esChofer || fechaElegida() !== fechaISO(0) || (!lista.length && !errorGPS);
+    if (capaCamionetas) capaCamionetas.clearLayers();
+    lista.forEach(function (c, i) {
+      var e = estadoCamioneta(c);
+      var boton = crear('button', 'camioneta ' + e.clase);
+      boton.type = 'button';
+      boton.appendChild(crear('b', '', '🚚 ' + c.patente));
+      boton.appendChild(crear('span', '', e.texto));
+      boton.addEventListener('click', function () { if (mapa) mapa.setView([c.lat, c.lng], 15); });
+      caja.appendChild(boton);
+      if (!capaCamionetas) return;
+      // Si están juntas (por ejemplo cargando), el segundo cartel va abajo para que se lean los dos.
+      var encima = lista.slice(0, i).some(function (otra) { return lineaRecta(otra, c) < 300; });
+      L.marker([c.lat, c.lng], {
+        icon: L.divIcon({ className: '', html: '<div class="camion ' + e.clase + (encima ? ' abajo' : '') + '">🚚 ' + c.patente + '</div>', iconSize: [96, 28], iconAnchor: [48, encima ? -8 : 36] }),
+        title: c.patente + ' · ' + e.texto, zIndexOffset: 1000
+      }).addTo(capaCamionetas).bindPopup(c.patente + ' · ' + e.texto);
+    });
+    if (errorGPS && !caja.hidden) caja.appendChild(crear('p', 'sub', 'No se pudo consultar el GPS. Se vuelve a intentar en un minuto.'));
+  }
+
+  async function buscarCamionetas() {
+    if (esChofer || consultandoGPS || document.hidden || !estado.clave || $('panel').hidden || fechaElegida() !== fechaISO(0)) return;
+    consultandoGPS = true;
+    try {
+      var respuesta = await fetch(API_CAMIONETAS, { headers: { 'x-clave-chofer': estado.clave }, cache: 'no-store' });
+      if (respuesta.status === 401) return; // la clave la resuelve la carga de pedidos
+      var datos = await respuesta.json();
+      if (!datos.ok) throw new Error('gps');
+      var primeraVez = !camionetas.length;
+      camionetas = datos.camionetas || [];
+      errorGPS = false;
+      dibujarCamionetas();
+      // Al aparecer por primera vez se agranda el mapa para que entren; después no se mueve solo.
+      if (primeraVez && mapa && estado.plan && camionetas.length) {
+        var limites = mapa.getBounds();
+        if (!camionetas.every(function (c) { return limites.contains([c.lat, c.lng]); })) {
+          camionetas.forEach(function (c) { limites.extend([c.lat, c.lng]); });
+          mapa.fitBounds(limites, MARGEN_MAPA);
+        }
+      }
+    } catch (e) {
+      errorGPS = true;
+      dibujarCamionetas();
+    } finally {
+      consultandoGPS = false;
+    }
   }
 
   function dibujar(plan) {
@@ -769,6 +851,8 @@
       if (capa) capa.clearLayers();
     }
     marcarControles();
+    dibujarCamionetas();
+    buscarCamionetas();
     if (!estado.datos) mostrarAviso('Buscando pedidos…');
     try {
       var respuesta = await fetch(API + '?fecha=' + fecha, { headers: { 'x-clave-chofer': estado.clave }, cache: 'no-store' });
@@ -830,6 +914,8 @@
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden && estado.clave && !$('panel').hidden && !$('actualizar').disabled) cargar();
   });
+
+  setInterval(buscarCamionetas, 60000);
 
   var pedida = /[?&]fecha=(\d{4}-\d{2}-\d{2})/.exec(window.location.search);
   if (esChofer && pedida) { estado.modo = 'otra'; estado.fecha = pedida[1]; }

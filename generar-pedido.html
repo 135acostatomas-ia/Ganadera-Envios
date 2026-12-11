@@ -49,6 +49,17 @@
   .pin{width:30px;height:30px;display:flex;align-items:center;justify-content:center;color:#fff;font:900 14px 'Lato',sans-serif;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);border-radius:50%}
   .pin.retiro-pin{border-radius:7px}.pin.talar{background:var(--talar)}.pin.brown{background:var(--brown)}
   .nota-mapa{font-size:12px;color:var(--suave);margin:8px 0 0}
+  #camionetas{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+  #camionetas p{width:100%;margin:0}
+  button.camioneta{flex:1 1 200px;flex-direction:column;align-items:flex-start;gap:2px;padding:8px 12px;border-radius:10px;border-left:6px solid #6b7280;text-align:left}
+  button.camioneta span{font-weight:400;font-size:13px;color:var(--suave)}
+  button.camioneta.andando{border-left-color:#1a7a41}button.camioneta.detenida{border-left-color:#d97706}
+  .camion{width:96px;height:28px;display:flex;align-items:center;justify-content:center;background:#6b7280;color:#fff;font:900 12px 'Lato',sans-serif;border:2px solid #fff;border-radius:8px;box-shadow:0 2px 8px rgba(0,0,0,.45);white-space:nowrap;position:relative}
+  .camion::after{content:'';position:absolute;top:100%;left:50%;margin-left:-6px;border:6px solid transparent}
+  .camion.abajo::after{top:auto;bottom:100%}
+  .camion.andando{background:#1a7a41}.camion.detenida{background:#b45309}
+  .camion::after{border-top-color:#6b7280}.camion.andando::after{border-top-color:#1a7a41}.camion.detenida::after{border-top-color:#b45309}
+  .camion.abajo::after{border-top-color:transparent;border-bottom-color:#6b7280}.camion.abajo.andando::after{border-bottom-color:#1a7a41}.camion.abajo.detenida::after{border-bottom-color:#b45309}
   .aviso-item{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 0;border-top:1px solid #e6e9f2}
   .aviso-item b{display:block;font-size:15px}.aviso-item span{display:block;font-size:13px;color:var(--suave)}
   .aviso-item form{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
@@ -71,7 +82,7 @@
   .nota-copia textarea{display:block;width:100%;min-height:64px;margin-top:4px;font:400 13px 'Lato',sans-serif}
   .chofer body{padding:0;background:transparent}
   /* El chofer ve solo el mapa de su recorrido. */
-  .chofer header,.chofer #panel main>.fila-botones,.chofer #resumen,.chofer #retiros,.chofer .nota-mapa,.chofer .pie,
+  .chofer header,.chofer #panel main>.fila-botones,.chofer #resumen,.chofer #retiros,.chofer .nota-mapa,.chofer #camionetas,.chofer .pie,
   .chofer #panel .columna>.caja:last-child,.chofer #panel .columnas>section,.chofer #panel .caja h2{display:none}
   .chofer #panel .columnas{display:block}.chofer #panel .caja{padding:6px}.chofer #mapa{height:360px}
 </style>
@@ -116,6 +127,7 @@
         <div class="columna">
           <section class="caja">
             <h2>Mapa del recorrido</h2>
+            <div id="camionetas" hidden></div>
             <div id="mapa"></div>
             <p class="nota-mapa">Si un punto quedó mal ubicado, arrastralo al lugar correcto: queda guardado en este equipo.</p>
           </section>
