@@ -141,6 +141,7 @@
       </div>
       <div class="field"><label for="customer-name">Nombre del cliente</label><input type="text" id="customer-name"></div>
       <div class="field"><label for="customer-phone">Teléfono</label><input type="text" inputmode="tel" autocomplete="tel" id="customer-phone" placeholder="Ej: 11 5555-5555"></div>
+      <div class="field"><label for="whatsapp-alert" style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" id="whatsapp-alert" checked style="width:18px;height:18px;flex:none;padding:0">Avisarle por WhatsApp a 2 km</label></div>
       <div class="field">
         <label>Rango de horario</label>
         <div class="grid-2">
@@ -363,6 +364,7 @@
       referencia:document.getElementById('reference-number').value.trim(),
       cliente:document.getElementById('customer-name').value.trim(),
       telefono:document.getElementById('customer-phone').value.trim(),
+      whatsappOptIn:document.getElementById('whatsapp-alert').checked,
       horarioDesde:readQuarterTime('window-from'),
       horarioHasta:readQuarterTime('window-to'),
       comentarios:document.getElementById('comments').value.trim(),
@@ -385,6 +387,7 @@
   function clearOrderForm(){
     ['reference-number','customer-name','customer-phone','comments','address'].forEach(function(id){ document.getElementById(id).value = ''; });
     setQuarterTime('window-from','');setQuarterTime('window-to','');
+    document.getElementById('whatsapp-alert').checked = true;
     document.getElementById('order-id').value = '';
     document.getElementById('address-picked').style.display = 'none';
     document.getElementById('address-results').style.display = 'none';
@@ -555,6 +558,7 @@
       var order=orders[index];editIndex=index;selectedDestination=order.destino;
       document.getElementById('order-id').value=order.id;document.getElementById('reference-number').value=order.referencia||'';document.getElementById('customer-name').value=order.cliente;
       document.getElementById('customer-phone').value=order.telefono;setQuarterTime('window-from',order.horarioDesde);
+      document.getElementById('whatsapp-alert').checked=order.whatsappOptIn!==false;
       setQuarterTime('window-to',order.horarioHasta);document.getElementById('comments').value=order.comentarios||'';
       document.getElementById('address').value=order.destino.direccion;
       var picked=document.getElementById('address-picked');picked.textContent='Dirección seleccionada: '+order.destino.direccion;picked.style.display='block';
@@ -642,7 +646,7 @@
       var loaded=await Promise.all(routeStops.map(async function(stop){
         var orderSnapshot=await db.ref('pedidos/'+stop.pedidoId).once('value');
         var value=orderSnapshot.val()||{};
-        return {id:stop.pedidoId,referencia:value.referencia||'',cliente:value.cliente||'',telefono:value.telefono||'',horarioDesde:value.horarioDesde||'',horarioHasta:value.horarioHasta||'',comentarios:value.comentarios||'',destino:value.destino||stop.destino};
+        return {id:stop.pedidoId,referencia:value.referencia||'',cliente:value.cliente||'',telefono:value.telefono||'',whatsappOptIn:value.whatsappOptIn!==false,horarioDesde:value.horarioDesde||'',horarioHasta:value.horarioHasta||'',comentarios:value.comentarios||'',destino:value.destino||stop.destino};
       }));
       orders=loaded;currentRouteId=selectedId;previousRouteOrderIds=loaded.map(function(order){return order.id;});
       currentRoutePublished=selectedRoute.publicadaChofer===true;
@@ -720,6 +724,7 @@
         updates[orderPath+'/referencia']=order.referencia||null;
         updates[orderPath+'/cliente']=order.cliente;
         updates[orderPath+'/telefono']=order.telefono;
+        updates[orderPath+'/whatsappOptIn']=order.whatsappOptIn!==false;
         updates[orderPath+'/horarioDesde']=order.horarioDesde;
         updates[orderPath+'/horarioHasta']=order.horarioHasta;
         updates[orderPath+'/comentarios']=order.comentarios||null;
