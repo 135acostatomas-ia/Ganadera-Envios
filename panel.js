@@ -280,22 +280,11 @@
       return item;
     });
     var tabla = await matriz(puntos);
+    // De dónde sale cada pedido lo decide la planilla (según el stock), nunca la distancia:
+    // si falta "Sale de", el pedido no se asigna a ningún retiro y se marca para completar.
     items.forEach(function (item) {
       item.sinSalida = !item.necesita.length;
-      if (item.nodo == null) return;
-      var dist = { talar: tabla.m[0][item.nodo], brown: tabla.m[1][item.nodo] };
-      var cerca = dist.talar <= dist.brown ? 'talar' : 'brown';
-      if (item.sinSalida) item.sugerido = cerca;
-      else if (item.necesita.length === 1) {
-        var actual = item.necesita[0];
-        var armadoListo = item.pedido.armado && item.pedido.armado.total && item.pedido.armado.listos >= item.pedido.armado.total;
-        if (!armadoListo && actual !== cerca && dist[actual] - dist[cerca] >= 5000 && dist[cerca] <= dist[actual] * 0.7) {
-          item.conviene = { punto: cerca, cerca: dist[cerca], actual: dist[actual], desde: actual };
-        }
-      }
-    });
-    items.forEach(function (item) {
-      item.salida = item.necesita.length ? item.necesita : (item.sugerido ? [item.sugerido] : []);
+      item.salida = item.necesita;
     });
 
     // En el celular del chofer el recorrido son sus tarjetas, en el orden en que las dejó.
@@ -388,7 +377,7 @@
 
   // ---------- Pantalla ----------
 
-  function colorDe(item) { return item.salida[0] || 'talar'; }
+  function colorDe(item) { return item.salida[0] || 'sin'; }
 
   function mostrarAviso(texto) {
     $('aviso').textContent = texto || '';
@@ -398,7 +387,8 @@
   function dibujarResumen(plan) {
     var pedidos = plan.items.map(function (i) { return i.pedido; });
     var porPunto = { talar: 0, brown: 0 };
-    plan.items.forEach(function (i) { i.salida.forEach(function (s) { porPunto[s]++; }); });
+    var sinRetiro = 0;
+    plan.items.forEach(function (i) { if (i.sinSalida) sinRetiro++; i.salida.forEach(function (s) { porPunto[s]++; }); });
     var conArmado = pedidos.filter(function (p) { return p.armado; });
     var armados = conArmado.filter(function (p) { return p.armado.total && p.armado.listos >= p.armado.total; }).length;
     var efectivo = pedidos.filter(function (p) { return !p.entregado && formaDePago(p) === 'efectivo'; });
@@ -406,7 +396,7 @@
     var entregados = pedidos.filter(function (p) { return p.entregado; }).length;
     var avisos = armarAvisos(plan);
     var tarjetas = [
-      ['Pedidos', String(pedidos.length), porPunto.talar + ' Talar · ' + porPunto.brown + ' Brown' + (entregados ? ' · ' + entregados + ' entregados' : '')],
+      ['Pedidos', String(pedidos.length), porPunto.talar + ' Talar · ' + porPunto.brown + ' Brown' + (sinRetiro ? ' · ' + sinRetiro + ' sin definir' : '') + (entregados ? ' · ' + entregados + ' entregados' : '')],
       ['Armados', conArmado.length ? armados + ' de ' + conArmado.length : '—', conArmado.length ? 'según la pestaña Armado' : 'la pestaña Armado muestra otro día'],
       ['Recorrido', plan.paradas.length ? '≈ ' + km(plan.metros) + ' km' : '—', plan.paradas.length ? 'sale ' + hhmm(plan.salida) + ' · termina ' + hhmm(plan.fin) : 'sin entregas pendientes'],
       ['Cobrar en efectivo', efectivo.length ? (total ? pesos(total) : 'sin importe') : '$ 0', efectivo.length + (efectivo.length === 1 ? ' pedido' : ' pedidos')],
@@ -450,8 +440,7 @@
       if (!p.direccion) agregar(1, i, 'falta la dirección', 'Cargala en la planilla. No entra en la ruta.');
       else if (!i.punto) agregar(1, i, 'no encuentro la dirección', p.direccion + '. No entra en la ruta.', true);
       if (i.tarde) agregar(2, i, 'llegaría tarde', 'Llegada ' + hhmm(i.llegada) + ', pide hasta ' + hhmm(i.franja.hasta) + '. Probá salir antes.');
-      if (i.sinSalida) agregar(3, i, 'falta de dónde sale', i.sugerido ? 'Conviene ' + RETIROS[i.sugerido].nombre + ' (la ruta ya lo toma de ahí).' : 'Completá "Sale de" en la planilla.');
-      if (i.conviene) agregar(4, i, 'conviene que salga de ' + RETIROS[i.conviene.punto].nombre, 'La planilla dice ' + RETIROS[i.conviene.desde].nombre + '. Son ≈ ' + km(i.conviene.cerca) + ' km contra ≈ ' + km(i.conviene.actual) + '.');
+      if (i.sinSalida) agregar(3, i, 'falta de dónde sale', 'Elegilo en la hoja Armado (celda amarilla "Sale de") o en Pedidos. Hasta entonces no entra en ningún retiro de la ruta.');
       if (formaDePago(p) === 'falta') agregar(5, i, 'falta el pago', 'El chofer no sabe si tiene que cobrar.');
       if (i.punto && i.punto.aprox) agregar(6, i, 'verificá la ubicación', 'Se ubicó sin la localidad. Miralo en el mapa.', true);
       if (p.armado && p.armado.listos < p.armado.total) agregar(7, i, 'falta armar', p.armado.listos + ' de ' + p.armado.total + ' productos tildados.');
@@ -578,7 +567,7 @@
     if (p.entregado) chip('Entregado', 'ok');
     else if (item.tarde) chip('Llega tarde', 'mal');
     else if (item.nodo != null && item.franja.hasta != null) chip('A tiempo', 'ok');
-    chip(item.salida.length ? 'Sale de ' + item.salida.map(function (s) { return RETIROS[s].nombre; }).join(' y ') : 'Sin punto de retiro', item.sinSalida ? 'mal' : '');
+    chip(item.salida.length ? 'Sale de ' + item.salida.map(function (s) { return RETIROS[s].nombre; }).join(' y ') : 'Falta de dónde sale', item.sinSalida ? 'mal' : '');
     if (p.armado) chip(p.armado.listos >= p.armado.total ? 'Armado' : 'Falta armar', p.armado.listos >= p.armado.total ? 'ok' : 'mal');
     var pago = formaDePago(p);
     if (pago === 'efectivo') chip('Cobrar ' + (importe(p.importe) ? pesos(importe(p.importe)) : 'en efectivo'));
