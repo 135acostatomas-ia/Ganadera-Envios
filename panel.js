@@ -575,7 +575,7 @@
     var marcar = crear('button', 'mini', 'Marcar en el mapa');
     marcar.type = 'button';
     var lista = crear('div', 'opciones');
-    var ayuda = crear('p', 'nota-ubic', 'Cambiá la calle o el barrio y buscá, elegí una opción, marcá el lugar en el mapa o arrastrá el pin numerado.');
+    var ayuda = crear('p', 'nota-ubic', 'Cambiá la calle o el barrio y buscá, elegí una opción, o marcá el lugar en el mapa. Esto no cambia la dirección de la planilla: solo dónde se ubica en el mapa.');
     marcar.addEventListener('click', function () {
       if (!mapa) return;
       mapa.off('click');
@@ -587,6 +587,16 @@
     form.appendChild(campoLoc);
     form.appendChild(boton);
     form.appendChild(marcar);
+    var automatica = crear('button', 'mini', 'Volver a la ubicación automática');
+    automatica.type = 'button';
+    automatica.addEventListener('click', function () {
+      automatica.disabled = true;
+      automatica.textContent = 'Buscando…';
+      delete ubicaciones[claveUbicacion(pedido)];
+      guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
+      ubicar(pedido).catch(function () { return null; }).then(recalcular);
+    });
+    form.appendChild(automatica);
     form.appendChild(lista);
     form.appendChild(ayuda);
     form.addEventListener('submit', function (e) {
@@ -796,14 +806,8 @@
       if (!item.punto) return;
       var m = L.marker([item.punto.lat, item.punto.lng], {
         icon: icono(colorDe(item), item.pedido.entregado ? '✓' : Number(item.numero) || '•'),
-        draggable: !esChofer, title: item.pedido.cliente
+        title: item.pedido.cliente
       }).addTo(capa);
-      m.on('dragend', function () {
-        var pos = m.getLatLng();
-        ubicaciones[claveUbicacion(item.pedido)] = { lat: pos.lat, lng: pos.lng };
-        guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
-        recalcular();
-      });
       limites.push([item.punto.lat, item.punto.lng]);
     });
     dibujarCamionetas();
