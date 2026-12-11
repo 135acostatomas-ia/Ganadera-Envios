@@ -139,12 +139,24 @@
 
   function esperar(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
-  function buscarEnMapa(consulta) {
-    var url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ar&bounded=1' +
-      '&viewbox=-59.35,-33.95,-57.80,-35.15&q=' + encodeURIComponent(consulta);
+  // Con "lugar" solo se acepta un resultado que esté en esa localidad o partido (así "Libertad 310, Escobar"
+  // no cae en una calle llamada Escobar de otro partido).
+  function estaEnLugar(resultado, lugar) {
+    var a = resultado.address || {};
+    var buscado = norm(lugar).replace(/^(partido de|ciudad de) /, '');
+    return ['city', 'town', 'village', 'suburb', 'neighbourhood', 'city_district', 'quarter', 'hamlet', 'municipality', 'county', 'state_district']
+      .some(function (k) { return a[k] && norm(a[k]).indexOf(buscado) >= 0; });
+  }
+
+  function buscarEnMapa(consulta, lugar) {
+    var url = 'https://nominatim.openstreetmap.org/search?format=json&limit=' + (lugar ? 4 : 1) + '&countrycodes=ar&bounded=1' +
+      (lugar ? '&addressdetails=1' : '') + '&viewbox=-59.35,-33.95,-57.80,-35.15&q=' + encodeURIComponent(consulta);
     return fetch(url, { headers: { 'Accept-Language': 'es' } })
       .then(function (r) { if (!r.ok) throw new Error('mapa'); return r.json(); })
-      .then(function (lista) { return lista.length ? { lat: Number(lista[0].lat), lng: Number(lista[0].lon) } : null; });
+      .then(function (lista) {
+        var r = lugar ? lista.filter(function (x) { return estaEnLugar(x, lugar); })[0] : lista[0];
+        return r ? { lat: Number(r.lat), lng: Number(r.lon) } : null;
+      });
   }
 
   // "Pje. Tte. Coronel Casimiro Recuero" no aparece así en el mapa: se prueba también sin los títulos.
@@ -168,18 +180,49 @@
       .catch(function () { return null; });
   }
 
+  // Barrios de la Ciudad de Buenos Aires. Varios nombres se repiten en el Gran Buenos Aires
+  // (por ejemplo "Villa Urquiza" también es un barrio de Monte Chingolo, en Lanús).
+  // Si la zona del pedido es uno de estos barrios, se busca solo dentro de la Ciudad.
+  var BARRIOS_CABA = ['agronomia', 'almagro', 'balvanera', 'barracas', 'belgrano', 'boca', 'la boca', 'boedo', 'caballito', 'chacarita', 'coghlan', 'colegiales', 'constitucion', 'flores', 'floresta', 'la paternal', 'paternal', 'liniers', 'mataderos', 'monte castro', 'montserrat', 'nueva pompeya', 'pompeya', 'nunez', 'palermo', 'parque avellaneda', 'parque chacabuco', 'parque chas', 'parque patricios', 'puerto madero', 'recoleta', 'retiro', 'saavedra', 'san cristobal', 'san nicolas', 'san telmo', 'velez sarsfield', 'versalles', 'villa crespo', 'villa del parque', 'villa devoto', 'villa general mitre', 'villa lugano', 'villa luro', 'villa ortuzar', 'villa pueyrredon', 'villa real', 'villa riachuelo', 'villa santa rita', 'villa soldati', 'villa urquiza', 'capital', 'capital federal', 'caba', 'ciudad autonoma de buenos aires'];
+  function esCaba(localidad) { return BARRIOS_CABA.indexOf(norm(localidad)) >= 0; }
+  function enCaba(p) { return !!p && p.lat > -34.706 && p.lat < -34.526 && p.lng > -58.531 && p.lng < -58.335; }
+  // Una sola vez: se descartan las ubicaciones que el buscador había guardado antes de esta corrección
+  // (algunas caían en otro barrio o partido con el mismo nombre). Las que se marcaron a mano en el mapa se conservan.
+  if (leer('ganadera-ubicaciones-version') !== '2') {
+    Object.keys(ubicaciones).forEach(function (k) { if ('aprox' in ubicaciones[k]) delete ubicaciones[k]; });
+    guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
+    guardar('ganadera-ubicaciones-version', '2');
+  }
+
   async function buscarDireccion(calle, localidad) {
     if (/^caba$/i.test(localidad)) localidad = 'Ciudad Autónoma de Buenos Aires';
+    if (esCaba(localidad)) {
+      var variantesCaba = [calle];
+      var cortaCaba = sinTitulos(calle);
+      if (cortaCaba !== calle && /[a-záéíóúñ]{3}/i.test(cortaCaba)) variantesCaba.push(cortaCaba);
+      var puntoCaba = null;
+      for (var c = 0; c < variantesCaba.length && !puntoCaba; c++) {
+        await esperar(1100);
+        puntoCaba = await buscarEnMapa(variantesCaba[c] + ', Ciudad Autónoma de Buenos Aires');
+        if (!enCaba(puntoCaba)) puntoCaba = null;
+      }
+      for (var d = variantesCaba.length - 1; d >= 0 && !puntoCaba; d--) {
+        puntoCaba = await buscarEnGeoref(variantesCaba[d], 'CABA');
+        if (!enCaba(puntoCaba)) puntoCaba = null;
+      }
+      if (puntoCaba) { puntoCaba.aprox = false; return puntoCaba; }
+      localidad = ''; // no se arriesga con otro barrio del mismo nombre: queda "verificá la ubicación"
+    }
     var corta = sinTitulos(calle);
     var variantes = [calle];
     if (corta !== calle && /[a-záéíóúñ]{3}/i.test(corta)) variantes.push(corta);
     var punto = null;
-    async function enMapa(consulta) {
+    async function enMapa(consulta, lugar) {
       await esperar(1100); // el buscador de mapas admite una consulta por segundo
-      return buscarEnMapa(consulta);
+      return buscarEnMapa(consulta, lugar);
     }
     if (localidad) {
-      for (var i = 0; i < variantes.length && !punto; i++) punto = await enMapa(variantes[i] + ', ' + localidad);
+      for (var i = 0; i < variantes.length && !punto; i++) punto = await enMapa(variantes[i] + ', ' + localidad, localidad);
       for (var j = variantes.length - 1; j >= 0 && !punto; j--) punto = await buscarEnGeoref(variantes[j], localidad);
       if (punto) { punto.aprox = false; return punto; }
     }
