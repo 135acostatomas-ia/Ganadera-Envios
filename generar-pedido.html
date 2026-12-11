@@ -65,7 +65,14 @@
   .acciones{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
   .pie{font-size:13px;color:var(--suave);text-align:center;margin:4px 0 0}
   @media (max-width:900px){body{padding:10px}.columnas{grid-template-columns:minmax(0,1fr)}#mapa{height:300px}}
+  .chofer body{padding:0;background:transparent}
+  .chofer header{padding:10px 12px}.chofer .marca img,.chofer .marca h1,.chofer .pie{display:none}
+  .chofer .marca .sub{font-weight:700;font-size:15px;color:var(--navy)}
+  /* En la pantalla del chofer van primero el mapa y el orden de entrega. */
+  .chofer #panel .columnas,.chofer #panel .columna{display:contents}
+  .chofer #panel .columna>.caja:first-child{order:-3}.chofer #aviso{order:-2}.chofer #panel .columnas>section{order:-1}
 </style>
+<script>if (/[?&]chofer=1/.test(location.search)) document.documentElement.className = 'chofer';</script>
 </head>
 <body>
 <main>

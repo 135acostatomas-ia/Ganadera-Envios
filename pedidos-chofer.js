@@ -244,6 +244,29 @@
       });
   }
 
+  // Sin ruta armada a mano, la pestaña muestra el mapa y el orden recomendado de los pedidos de la planilla.
+  var marco = null;
+  function ajustarMarco() {
+    var cuerpo = marco && marco.contentDocument && marco.contentDocument.body;
+    if (cuerpo && cuerpo.offsetHeight) marco.style.height = cuerpo.offsetHeight + 'px';
+  }
+  function mapaDelReparto() {
+    var rutaVisible = $('tab-ruta').classList.contains('activo');
+    var sinRutaAMano = $('driver-active-content').style.display !== 'block';
+    $('route-app').classList.toggle('con-mapa', sinRutaAMano);
+    if (marco) marco.hidden = !sinRutaAMano;
+    if (marco || !rutaVisible || !sinRutaAMano) return;
+    marco = document.createElement('iframe');
+    marco.className = 'mapa-reparto';
+    marco.title = 'Mapa del reparto';
+    marco.addEventListener('load', function () {
+      if (window.ResizeObserver && marco.contentDocument) new ResizeObserver(ajustarMarco).observe(marco.contentDocument.body);
+      ajustarMarco();
+    });
+    marco.src = 'generar-pedido.html?chofer=1';
+    $('route-app').appendChild(marco);
+  }
+
   function verPestana(nombre) {
     var enPedidos = nombre !== 'ruta';
     $('orders-app').hidden = !enPedidos;
@@ -254,6 +277,7 @@
     $('tab-ruta').setAttribute('aria-pressed', String(!enPedidos));
     $('order-id-label').textContent = enPedidos ? 'pedidos' : 'ruta de hoy';
     guardar('ganadera-pestana', enPedidos ? 'pedidos' : 'ruta');
+    mapaDelReparto();
     // El mapa de la ruta se dibuja mal si estaba oculto: se vuelve a medir al mostrarlo.
     if (!enPedidos && window.driverMap) {
       window.driverMap.invalidateSize();
@@ -267,7 +291,10 @@
 
   // Marca la pestaña de ruta cuando administración habilita una para hoy.
   var activa = $('driver-active-content');
-  function marcarRuta() { $('tab-ruta').classList.toggle('con-ruta', activa.style.display === 'block'); }
+  function marcarRuta() {
+    $('tab-ruta').classList.toggle('con-ruta', activa.style.display === 'block');
+    mapaDelReparto();
+  }
   new MutationObserver(marcarRuta).observe(activa, { attributes: true, attributeFilter: ['style'] });
   marcarRuta();
 

@@ -140,26 +140,57 @@
       .then(function (lista) { return lista.length ? { lat: Number(lista[0].lat), lng: Number(lista[0].lon) } : null; });
   }
 
+  // "Pje. Tte. Coronel Casimiro Recuero" no aparece así en el mapa: se prueba también sin los títulos.
+  function sinTitulos(calle) {
+    return calle.replace(/\b(pasaje|pje|avenida|av|teniente|tte|coronel|cnel|general|gral|doctor|dr|capit[aá]n|almirante|alte|sargento|sgto|presidente|pres|ingeniero|ing|brigadier|brig)\b\.?/gi, ' ')
+      .replace(/\s+/g, ' ').trim();
+  }
+
+  // Buscador oficial de direcciones argentinas: tolera nombres mal escritos.
+  function buscarEnGeoref(calle, localidad) {
+    var caba = /^(caba|capital( federal)?|ciudad aut[oó]noma de buenos aires)$/i.test(localidad);
+    var url = 'https://apis.datos.gob.ar/georef/api/direcciones?max=1&direccion=' + encodeURIComponent(calle) +
+      (caba ? '&provincia=02' : '&provincia=06&localidad=' + encodeURIComponent(localidad));
+    return fetch(url)
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        var u = d && d.direcciones && d.direcciones[0] && d.direcciones[0].ubicacion;
+        if (!u || !(u.lat > -35.15 && u.lat < -33.95 && u.lon > -59.35 && u.lon < -57.80)) return null;
+        return { lat: u.lat, lng: u.lon };
+      })
+      .catch(function () { return null; });
+  }
+
+  async function buscarDireccion(calle, localidad) {
+    if (/^caba$/i.test(localidad)) localidad = 'Ciudad Autónoma de Buenos Aires';
+    var corta = sinTitulos(calle);
+    var variantes = [calle];
+    if (corta !== calle && /[a-záéíóúñ]{3}/i.test(corta)) variantes.push(corta);
+    var punto = null;
+    async function enMapa(consulta) {
+      await esperar(1100); // el buscador de mapas admite una consulta por segundo
+      return buscarEnMapa(consulta);
+    }
+    if (localidad) {
+      for (var i = 0; i < variantes.length && !punto; i++) punto = await enMapa(variantes[i] + ', ' + localidad);
+      for (var j = variantes.length - 1; j >= 0 && !punto; j--) punto = await buscarEnGeoref(variantes[j], localidad);
+      if (punto) { punto.aprox = false; return punto; }
+    }
+    for (var k = 0; k < variantes.length && !punto; k++) punto = await enMapa(variantes[k]);
+    if (punto) punto.aprox = true;
+    return punto;
+  }
+
   async function ubicar(pedido) {
     var clave = claveUbicacion(pedido);
     if (ubicaciones[clave]) return ubicaciones[clave];
     var partes = calleYAltura(pedido.direccion);
-    var localidad = localidadDe(pedido, partes.resto);
-    if (/^caba$/i.test(localidad)) localidad = 'Ciudad Autónoma de Buenos Aires';
-    var intentos = [];
-    if (localidad) intentos.push({ q: partes.calle + ', ' + localidad, aprox: false });
-    intentos.push({ q: partes.calle, aprox: true });
-    for (var i = 0; i < intentos.length; i++) {
-      await esperar(1100); // el buscador de mapas admite una consulta por segundo
-      var punto = await buscarEnMapa(intentos[i].q);
-      if (punto) {
-        punto.aprox = intentos[i].aprox;
-        ubicaciones[clave] = punto;
-        guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
-        return punto;
-      }
+    var punto = await buscarDireccion(partes.calle, localidadDe(pedido, partes.resto));
+    if (punto) {
+      ubicaciones[clave] = punto;
+      guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
     }
-    return null;
+    return punto;
   }
 
   // ---------- Distancias y orden recomendado ----------
@@ -358,7 +389,7 @@
       if (i.sinSalida) agregar(3, i, 'falta de dónde sale', i.sugerido ? 'Conviene ' + RETIROS[i.sugerido].nombre + ' (la ruta ya lo toma de ahí).' : 'Completá "Sale de" en la planilla.');
       if (i.conviene) agregar(4, i, 'conviene que salga de ' + RETIROS[i.conviene.punto].nombre, 'La planilla dice ' + RETIROS[i.conviene.desde].nombre + '. Son ≈ ' + km(i.conviene.cerca) + ' km contra ≈ ' + km(i.conviene.actual) + '.');
       if (formaDePago(p) === 'falta') agregar(5, i, 'falta el pago', 'El chofer no sabe si tiene que cobrar.');
-      if (i.punto && i.punto.aprox) agregar(6, i, 'verificá la ubicación', 'La dirección no tiene localidad. Miralo en el mapa.', true);
+      if (i.punto && i.punto.aprox) agregar(6, i, 'verificá la ubicación', 'Se ubicó sin la localidad. Miralo en el mapa.', true);
       if (p.armado && p.armado.listos < p.armado.total) agregar(7, i, 'falta armar', p.armado.listos + ' de ' + p.armado.total + ' productos tildados.');
       if (p.facturaA) agregar(8, i, 'pide Factura A', 'Que salga con la factura: ' + p.facturaA);
     });
@@ -394,12 +425,29 @@
     campo.value = (pedido.direccion || '').replace(/\s+/g, ' ') + (pedido.localidad ? ', ' + pedido.localidad : '');
     campo.setAttribute('aria-label', 'Dirección a buscar');
     var boton = crear('button', 'mini', 'Ubicar');
+    var marcar = crear('button', 'mini', 'Marcar en el mapa');
+    marcar.type = 'button';
+    marcar.addEventListener('click', function () {
+      if (!mapa) return;
+      mapa.off('click');
+      marcar.textContent = 'Ahora tocá el mapa';
+      $('mapa').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      mapa.once('click', function (e) {
+        ubicaciones[claveUbicacion(pedido)] = { lat: e.latlng.lat, lng: e.latlng.lng };
+        guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
+        recalcular();
+      });
+    });
     form.appendChild(campo);
     form.appendChild(boton);
+    form.appendChild(marcar);
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       boton.disabled = true;
-      buscarEnMapa(campo.value).then(function (punto) {
+      var coma = campo.value.indexOf(',');
+      var calle = calleYAltura(coma < 0 ? campo.value : campo.value.slice(0, coma)).calle;
+      var localidad = coma < 0 ? '' : campo.value.slice(coma + 1).trim();
+      buscarDireccion(calle, localidad).then(function (punto) {
         if (!punto) { boton.disabled = false; boton.textContent = 'No se encontró'; return; }
         ubicaciones[claveUbicacion(pedido)] = punto;
         guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
