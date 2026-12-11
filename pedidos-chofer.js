@@ -648,11 +648,11 @@
 
   $('po-actualizar').addEventListener('click', cargar);
 
-  // Con el dedo: mantener apretada la tarjeta 2 segundos y arrastrar, como un ícono del celular.
+  // Con el dedo: mantener apretada la tarjeta poco más de 1 segundo y arrastrar, como un ícono del celular.
   if (window.Sortable) {
     Sortable.create($('po-lista'), {
       draggable: '.po-card[data-llave]', filter: '.po-flechas, .po-cuerpo a, .po-cuerpo summary, .po-entregar', preventOnFilter: false,
-      delay: 2000, delayOnTouchOnly: true, touchStartThreshold: 8,
+      delay: 1200, delayOnTouchOnly: true, touchStartThreshold: 8,
       forceFallback: true, fallbackTolerance: 4, animation: 180,
       chosenClass: 'po-elegida', ghostClass: 'po-hueco',
       scroll: true, forceAutoScrollFallback: true, scrollSensitivity: 90, scrollSpeed: 14,
