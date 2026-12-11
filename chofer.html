@@ -121,6 +121,62 @@
   .gps-buttons{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;}.gps-buttons button{flex:1;min-height:44px;border:1px solid #b5caff;border-radius:6px;background:#fff;color:#061c5d;font-size:12px;font-weight:bold;padding:6px;cursor:pointer;}.gps-buttons button:disabled{opacity:.6;}.gps-buttons button:focus-visible{outline:3px solid #ef3434;}
   .map-expanded .leaflet-bottom{bottom:env(safe-area-inset-bottom,0px);}
   @media(orientation:landscape) and (max-height:500px){.gps-panel{max-width:310px;padding:9px;}.gps-turn{font-size:16px;}.gps-notice{display:none;}.gps-mode{margin:0;}.gps-buttons{margin-top:5px;}}
+  .driver-tabs{display:flex;background:#fff;border-bottom:1px solid var(--grey-300);}
+  .driver-tabs button{flex:1;min-height:48px;border:0;border-bottom:3px solid transparent;background:#fff;color:var(--grey-100);font:900 13px var(--font-base);text-transform:uppercase;letter-spacing:.05em;cursor:pointer;}
+  .driver-tabs button.activo{color:var(--navy);border-bottom-color:var(--navy);}
+  .driver-tabs button.con-ruta::after{content:'';display:inline-block;width:9px;height:9px;margin-left:7px;border-radius:50%;background:#3ddc84;}
+  .orders-app{background:var(--grey-500);padding:16px;}
+  .po-ingreso{background:#fff;border:1px solid var(--grey-300);border-radius:10px;padding:22px;max-width:420px;margin:0 auto;}
+  .po-ingreso h1,.po-top h1{font-family:var(--font-title);font-size:22px;color:var(--navy-dark);margin:0 0 4px;}
+  .po-ingreso p{font-size:13px;line-height:1.5;margin:0 0 14px;}
+  .po-ingreso input{width:100%;min-height:48px;padding:10px 12px;border:1px solid var(--grey-100);border-radius:6px;font-size:18px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:10px;}
+  .po-ingreso .po-error{display:block;margin-top:10px;color:var(--red);font-size:13px;font-weight:700;}
+  .po-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px;}
+  .po-top p{margin:0;font-size:13px;color:var(--grey);}
+  .po-dias{display:flex;gap:6px;flex-wrap:wrap;}
+  .po-cal{position:relative;display:inline-flex;align-items:center;}
+  .po-cal:focus-within{outline:3px solid var(--blue);}
+  .po-cal input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px;}
+  .po-cal input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;cursor:pointer;}
+  .po-chip,.po-boton{min-height:40px;padding:8px 13px;border:1px solid var(--grey-300);border-radius:999px;background:#fff;color:var(--navy);font:700 12px var(--font-base);cursor:pointer;}
+  .po-chip.activo{background:var(--navy);border-color:var(--navy);color:#fff;}
+  .po-boton:disabled{opacity:.55;}
+  .po-filtros{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px;}
+  .po-rotulo{font-size:12px;font-weight:900;color:var(--navy-dark);}
+  .po-card .po-retiro{font-size:13px;color:var(--navy-dark);margin-bottom:8px;}
+  .po-retiro b{display:inline-block;margin-left:4px;padding:3px 9px;border-radius:5px;background:var(--navy);color:#fff;text-transform:uppercase;}
+  .po-card .po-retiro.falta{color:var(--red);font-weight:700;}
+  .po-barra{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;color:var(--grey);}
+  .po-aviso{margin:0 0 12px;padding:10px 12px;border-radius:7px;background:#fdece2;color:#9c1c1c;font-size:13px;font-weight:700;}
+  .po-lista{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;align-items:start;}
+  .po-card{background:#fff;border:1px solid var(--grey-300);border-radius:12px;padding:14px;overflow-wrap:anywhere;}
+  .po-card p{margin:0;}
+  .po-card.entregado{background:#f3fbf6;border-color:#8dd5a7;opacity:.75;}
+  .po-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px;}
+  .po-head h2{margin:0;font-size:17px;color:var(--navy-dark);}
+  .po-estado{flex:none;font-size:10px;font-weight:900;text-transform:uppercase;border-radius:999px;padding:5px 8px;background:#fff3d6;color:#7a5200;}
+  .po-estado.ok{background:#e9f9ef;color:#1a7a41;}
+  .po-card .po-franja{display:inline-block;font-size:12px;font-weight:900;background:#eef3fb;color:var(--navy);border-radius:5px;padding:4px 8px;margin-bottom:8px;}
+  .po-card .po-franja.vacio{font-weight:400;color:#6b6b6b;background:var(--grey-500);}
+  .po-card .po-direccion{font-size:15px;font-weight:700;line-height:1.35;color:#222;white-space:pre-line;}
+  .po-card .po-direccion.falta{color:var(--red);}
+  .po-card .po-zona{font-size:12px;color:#6b6b6b;margin-top:2px;}
+  .po-card .po-base{font-size:12px;line-height:1.4;color:var(--navy);margin-top:6px;}
+  .po-card .po-obs{font-size:13px;line-height:1.4;margin-top:8px;padding:8px 10px;background:#fff8e6;border-left:3px solid #e8a400;border-radius:4px;white-space:pre-line;}
+  .po-ver{margin:10px 0;border-top:1px solid var(--grey-300);border-bottom:1px solid var(--grey-300);}
+  .po-ver summary{display:flex;justify-content:space-between;align-items:center;min-height:44px;list-style:none;cursor:pointer;font-size:13px;font-weight:900;color:var(--navy);}
+  .po-ver summary::-webkit-details-marker{display:none;}
+  .po-ver summary::after{content:'▾';font-size:18px;}
+  .po-ver[open] summary::after{content:'▴';}
+  .po-detalle{margin:0;padding:0 0 10px 18px;font-size:13px;line-height:1.6;}
+  .po-pago{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:12px;}
+  .po-pago b{flex:none;font-size:17px;color:var(--navy-dark);}
+  .po-card .po-pie{font-size:11px;color:#6b6b6b;margin-top:4px;}
+  .po-acciones{display:flex;gap:6px;margin-top:12px;}
+  .po-acciones a{flex:1;display:flex;align-items:center;justify-content:center;min-height:44px;border:1px solid var(--grey-300);border-radius:6px;color:var(--navy);text-decoration:none;font-size:12px;font-weight:900;text-transform:uppercase;}
+  .po-acciones a.principal{background:var(--blue);border-color:var(--blue);color:#fff;}
+  .po-vacio,.po-sin-fecha{font-size:13px;color:var(--grey);}
+  .po-sin-fecha{margin:12px 0 0;}
 </style>
 </head>
 <body>
@@ -136,6 +192,36 @@
     </div>
     <span class="order-id" id="order-id-label">pedido: —</span>
   </div>
+
+  <nav class="driver-tabs" id="driver-tabs" aria-label="Vista del chofer" hidden>
+    <button type="button" id="tab-pedidos">Pedidos</button>
+    <button type="button" id="tab-ruta">Ruta armada</button>
+  </nav>
+
+  <section class="orders-app" id="orders-app" hidden>
+    <form class="po-ingreso" id="po-ingreso" hidden>
+      <h1>Pedidos del día</h1>
+      <p>Escribí la clave del chofer. Se pide una sola vez en este celular.</p>
+      <input id="po-clave" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Clave del chofer">
+      <button type="submit" class="primary">Ver pedidos</button>
+      <span class="po-error" id="po-error" role="alert"></span>
+    </form>
+    <div id="po-contenido" hidden>
+      <div class="po-top">
+        <div><h1 id="po-titulo">Pedidos de hoy</h1><p id="po-fecha"></p></div>
+        <div class="po-dias">
+          <button type="button" class="po-chip activo" id="po-dia-hoy" aria-pressed="true">Hoy</button>
+          <button type="button" class="po-chip" id="po-dia-manana" aria-pressed="false">Mañana</button>
+          <span class="po-chip po-cal" id="po-cal"><span id="po-cal-texto" aria-hidden="true">📅 Otra fecha</span><input type="date" id="po-calendario" aria-label="Elegir otra fecha en el calendario"></span>
+        </div>
+      </div>
+      <div class="po-filtros" id="po-filtros"></div>
+      <div class="po-barra"><span id="po-resumen" role="status"></span><button type="button" class="po-boton" id="po-actualizar">Actualizar</button></div>
+      <p class="po-aviso" id="po-aviso" role="alert" hidden></p>
+      <div class="po-lista" id="po-lista"></div>
+      <p class="po-sin-fecha" id="po-sin-fecha" hidden></p>
+    </div>
+  </section>
 
   <section class="driver-route" id="route-app">
     <div class="route-heading"><div><h1>Ruta del día</h1><p id="driver-route-copy">Buscando la ruta activa...</p></div></div>
@@ -778,6 +864,7 @@
   document.getElementById('driver-reorder').addEventListener('click',function(){if(canManageDriverRoute())driverSetReorderMode(!driverReorderMode);});
   if(permanentDriverMode)driverLoadToday();else if(routeId)driverLoadRoute();
 </script>
+<script src="pedidos-chofer.js"></script>
 </body>
 </html>
 
