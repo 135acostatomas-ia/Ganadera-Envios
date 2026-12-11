@@ -254,13 +254,13 @@
     <a class="back-route" id="back-to-route" href="#">← Volver a la ruta del día</a>
     <div class="delivery-locked" id="delivery-locked"><strong>Entrega finalizada</strong><span>Este envío ya fue confirmado y no puede volver a modificarse.</span></div>
     <div class="row" id="delivery-stats">
-      <div class="stat"><p class="stat-label">Estado</p><p class="stat-value small" id="rep-estado">Detenido</p></div>
+      <div class="stat"><p class="stat-label">Navegación</p><p class="stat-value small" id="rep-estado">Apagada</p></div>
       <div class="stat"><p class="stat-label">Distancia al destino</p><p class="stat-value small" id="rep-dist">—</p></div>
       <div class="stat"><p class="stat-label">Llegada estimada</p><p class="stat-value small" id="rep-eta">—</p></div>
     </div>
     <div class="actions">
-      <button class="primary" id="btn-toggle">Compartir mi ubicación</button>
-      <span class="status-line" id="rep-status">Tocá el botón y aceptá el permiso de ubicación.</span>
+      <button class="primary" id="btn-toggle">Iniciar navegación</button>
+      <span class="status-line" id="rep-status">El cliente sigue la camioneta con su GPS: no hace falta compartir nada.</span>
     </div>
     <p class="hint" id="destino-hint">Destino: —</p>
 
@@ -375,7 +375,7 @@
   var myMarker = null, destMarker = null, routeLine = null;
   var destino = null;
   var orderLocked = false;
-  var watchId = null, sharing = false, hasSharedLocation = false, lastSharedPosition = null, shareSession = 0;
+  var watchId = null, sharing = false, lastPhonePosition = null, shareSession = 0;
   var navigation=GanaderaNavigation.create(map,{
     destination:function(){return destino;},
     expand:function(){var node=map.getContainer();if(!node.classList.contains('map-expanded'))node.querySelector('.map-size-control button').click();},
@@ -421,49 +421,37 @@
     });
   }
 
-  function toggleShare(){
-    if(orderLocked)return;
-    if (!configured){ document.getElementById('rep-status').innerHTML = '<span style="color:var(--red)">Configurá Firebase primero.</span>'; return; }
-    if (sharing){
-      navigator.geolocation.clearWatch(watchId);
-      sharing = false;watchId=null;shareSession++;navigation.sharingStopped();
-      document.getElementById('btn-toggle').textContent = 'Compartir mi ubicación';
-      document.getElementById('btn-toggle').classList.remove('stop');
-      document.getElementById('rep-estado').textContent = 'Detenido';
-      document.getElementById('rep-status').textContent = 'Envío pausado.';
-      return;
-    }
-    if (!navigator.geolocation){ document.getElementById('rep-status').innerHTML = '<span style="color:var(--red)">Este navegador no soporta geolocalización.</span>'; return; }
-    sharing = true;shareSession++;var session=shareSession;navigation.sharingStarted();
-    document.getElementById('btn-toggle').textContent = 'Detener envío';
-    document.getElementById('btn-toggle').classList.add('stop');
-    document.getElementById('rep-estado').textContent = 'Compartiendo';
-    document.getElementById('rep-status').innerHTML = 'Transmitiendo posición <b>en vivo</b>.';
-
-    watchId = navigator.geolocation.watchPosition(function(pos){
+  // La ubicación que ve el cliente sale del GPS de la camioneta. El GPS del celular
+  // se usa solo para las indicaciones de manejo y no se envía a ningún lado.
+  function startPhoneGps(){
+    var button=document.getElementById('btn-toggle');
+    if(orderLocked||sharing)return;
+    if(!navigator.geolocation){document.getElementById('rep-status').textContent='Este navegador no soporta geolocalización.';return;}
+    sharing=true;shareSession++;var session=shareSession,opened=false;navigation.sharingStarted();
+    button.disabled=true;button.textContent='Buscando GPS…';
+    watchId=navigator.geolocation.watchPosition(function(pos){
       if(session!==shareSession||!sharing||orderLocked)return;
       var lat=pos.coords.latitude,lng=pos.coords.longitude;
-      var sentPosition={lat:lat,lng:lng,updatedAt:Date.now()};
+      lastPhonePosition={lat:lat,lng:lng,updatedAt:Date.now()};
       navigation.position({lat:lat,lng:lng,updatedAt:pos.timestamp||Date.now(),accuracy:Number.isFinite(pos.coords.accuracy)?pos.coords.accuracy:9999});
-      db.ref('pedidos/'+orderId+'/posicion').set(sentPosition).then(function(){
-        if(session!==shareSession||!sharing||orderLocked)return;
-        if(!lastSharedPosition||sentPosition.updatedAt>=lastSharedPosition.updatedAt)lastSharedPosition=sentPosition;
-        hasSharedLocation=true;
-        document.getElementById('rep-status').innerHTML='Ubicación compartida y transmitiendo <b>en vivo</b>.';
-        navigation.confirmed();
-      }).catch(function(error){
-        if(session!==shareSession||!sharing||orderLocked)return;
-        document.getElementById('rep-status').innerHTML='<span style="color:var(--red)">No se pudo compartir la ubicación: '+driverEscape(error.message)+'</span>';
-      });
       if(!myMarker){myMarker=L.marker([lat,lng],{icon:vanIcon}).addTo(map);}
       else{myMarker.setLatLng([lat,lng]);}
-    }, function(err){
+      if(!opened){
+        opened=true;button.hidden=true;
+        document.getElementById('rep-estado').textContent='Activa';
+        navigation.confirmed();navigation.start();
+      }
+    },function(err){
       if(session!==shareSession||!sharing||orderLocked)return;
       navigation.gpsError();
       document.getElementById('rep-status').textContent='Error de GPS: '+err.message;
-    }, { enableHighAccuracy:true, maximumAge:1000, timeout:10000 });
+      if(!opened){
+        navigator.geolocation.clearWatch(watchId);watchId=null;sharing=false;shareSession++;
+        button.disabled=false;button.textContent='Iniciar navegación';
+      }
+    },{enableHighAccuracy:true,maximumAge:1000,timeout:10000});
   }
-  document.getElementById('btn-toggle').addEventListener('click', toggleShare);
+  document.getElementById('btn-toggle').addEventListener('click',startPhoneGps);
 
   // firma
   var canvas = document.getElementById('sig');
@@ -488,7 +476,6 @@
   document.getElementById('btn-confirm-delivery').addEventListener('click', async function(){
     if(!configured){document.getElementById('delivery-status').innerHTML='<span style="color:var(--red)">Configurá Firebase primero.</span>';return;}
     if(orderLocked){document.getElementById('delivery-status').innerHTML='<span style="color:var(--red)">Esta entrega ya fue confirmada.</span>';return;}
-    if(!hasSharedLocation||!lastSharedPosition){document.getElementById('delivery-status').innerHTML='<span style="color:var(--red)">Primero compartí tu ubicación y esperá la confirmación del GPS.</span>';return;}
     if(!hasSignature){document.getElementById('delivery-status').innerHTML='<span style="color:var(--red)">Pedile al cliente que firme.</span>';return;}
     var button=this,confirmedAt=Date.now(),dataUrl=canvas.toDataURL('image/png');
     button.disabled=true;button.textContent='Guardando...';
@@ -497,7 +484,7 @@
         db.ref('pedidos/'+orderId).transaction(function(current){
           if(!current||current.estado==='entregado'||(current.entrega&&current.entrega.confirmado))return;
           current.estado='entregado';
-          current.entrega={confirmado:true,firma:dataUrl,hora:confirmedAt,ubicacion:lastSharedPosition};
+          current.entrega={confirmado:true,firma:dataUrl,hora:confirmedAt,ubicacion:current.posicion||lastPhonePosition||null};
           return current;
         },function(error,committed,snapshot){
           if(error){reject(error);return;}
@@ -812,7 +799,7 @@
         driverOrders=loadedOrders.filter(function(order){return order.estado!=='entregado';}).concat(loadedOrders.filter(function(order){return order.estado==='entregado';}));
         document.getElementById('driver-home-state').style.display='none';
         document.getElementById('driver-active-content').style.display='block';
-        document.getElementById('driver-route-copy').textContent=(driverRoute.fecha||'')+' · salida '+(driverRoute.horaSalida||'08:00')+' · '+(driverRoute.tiempoServicioMinutos||10)+' min por entrega';
+        document.getElementById('driver-route-copy').textContent=(driverRoute.vehiculoId?'Camioneta '+driverRoute.vehiculoId+' · ':'')+(driverRoute.fecha||'')+' · salida '+(driverRoute.horaSalida||'08:00')+' · '+(driverRoute.tiempoServicioMinutos||10)+' min por entrega';
         if(!driverMap){
           driverMap=L.map('driver-route-map',{attributionControl:false}).setView([-34.6037,-58.3816],11);
           addMapSizeControl(driverMap);
@@ -821,7 +808,7 @@
         }else{setTimeout(function(){driverMap.invalidateSize();},0);}
         driverApplyAccessState();
         await driverCalculate(false);
-        document.getElementById('driver-route-status').textContent=canManageDriverRoute()?'Ruta sincronizada. Podés comenzar las entregas.':(driverRoute.estadoRuta==='en_curso'?'Esta ruta ya está en curso en otro celular.':'La ruta está disponible. Tocá “Iniciar recorrido”.');
+        document.getElementById('driver-route-status').textContent=canManageDriverRoute()?(driverRoute.vehiculoId?'Ruta en marcha. El cliente de la próxima entrega ya puede seguir la camioneta.':'Falta elegir la camioneta en la ruta: el cliente no la va a ver.'):(driverRoute.estadoRuta==='en_curso'?'Esta ruta ya está en curso en otro celular.':'La ruta está disponible. Tocá “Iniciar recorrido”.');
       }catch(error){document.getElementById('driver-route-status').textContent=error.message;}
     });
   }

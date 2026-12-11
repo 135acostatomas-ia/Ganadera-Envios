@@ -57,7 +57,7 @@
 
   <div class="panel">
     <p class="estado" id="cli-estado">Esperando al repartidor</p>
-    <p class="waiting" id="cli-waiting">Todavía no salió. Esta página se actualiza sola.</p>
+    <p class="waiting" id="cli-waiting">Vas a ver la camioneta cuando seas la próxima entrega. Esta página se actualiza sola.</p>
 
     <div class="row" id="cli-stats" style="display:none;">
       <div class="stat"><p class="stat-label">Distancia</p><p class="stat-value" id="cli-dist">—</p></div>
@@ -100,7 +100,8 @@
   var vanIcon = L.divIcon({ className:'', html:'<svg width="26" height="26" viewBox="0 0 24 24" fill="none"><rect x="1" y="1" width="22" height="22" rx="6" fill="#1F6ED4"/><path d="M6 15.5V9.5C6 8.4 6.9 7.5 8 7.5H13.5V15.5" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/><path d="M13.5 10.5H16.3L18.5 12.7V15.5H13.5" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/><circle cx="9" cy="16" r="1.4" fill="#fff"/><circle cx="16" cy="16" r="1.4" fill="#fff"/></svg>', iconSize:[26,26] });
   var pinIcon = L.divIcon({ className:'', html:'<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 22s7-7.4 7-12.5A7 7 0 1 0 5 9.5C5 14.6 12 22 12 22Z" fill="#061c5d"/><circle cx="12" cy="9.5" r="2.6" fill="#fff"/></svg>', iconSize:[24,24], iconAnchor:[12,22] });
 
-  var vanMarker = null, destino = null, routeLine = null, lastRouteFetch = 0;
+  var vanMarker = null, destino = null, routeLine = null, lastRouteFetch = 0, entregado = false;
+  var textoEspera = document.getElementById('cli-waiting').textContent;
 
   if (configured){
     db.ref('pedidos/' + orderId + '/referencia').once('value', function(snap){
@@ -118,13 +119,17 @@
 
     db.ref('pedidos/' + orderId + '/posicion').on('value', function(snap){
       var data = snap.val();
-      if (!data) return;
+      if (entregado) return;
+      if (!data) { esperar(); return; }
       var latlng = [data.lat, data.lng];
       if (!vanMarker) vanMarker = L.marker(latlng, {icon: vanIcon}).addTo(map);
       else vanMarker.setLatLng(latlng);
       map.panTo(latlng);
       document.getElementById('cli-estado').textContent = 'Tu pedido está en camino';
-      document.getElementById('cli-waiting').style.display = 'none';
+      var minutos = data.updatedAt ? Math.floor((Date.now() - data.updatedAt) / 60000) : 0;
+      var espera = document.getElementById('cli-waiting');
+      espera.textContent = 'Última ubicación recibida hace ' + minutos + ' min.';
+      espera.style.display = minutos >= 5 ? '' : 'none';
       document.getElementById('cli-stats').style.display = 'flex';
       updateRoute(latlng);
     });
@@ -132,12 +137,24 @@
     db.ref('pedidos/' + orderId + '/entrega').on('value', function(snap){
       var data = snap.val();
       if (!data || !data.confirmado) return;
+      entregado = true;
+      document.getElementById('cli-waiting').style.display = 'none';
       document.getElementById('cli-estado').textContent = 'Pedido entregado';
       document.getElementById('cli-stats').style.display = 'none';
       document.getElementById('cli-delivered').style.display = 'block';
       document.getElementById('cli-delivered-time').textContent = new Date(data.hora).toLocaleTimeString();
       document.getElementById('cli-sig-thumb').src = data.firma;
     });
+  }
+
+  function esperar(){
+    if (vanMarker) { map.removeLayer(vanMarker); vanMarker = null; }
+    if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+    document.getElementById('cli-estado').textContent = 'Esperando al repartidor';
+    var espera = document.getElementById('cli-waiting');
+    espera.textContent = textoEspera;
+    espera.style.display = '';
+    document.getElementById('cli-stats').style.display = 'none';
   }
 
   async function updateRoute(from){

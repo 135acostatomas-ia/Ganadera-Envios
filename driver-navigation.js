@@ -46,22 +46,11 @@
   function distanceText(value){return value>=1000?(value/1000).toFixed(1)+' km':Math.max(0,Math.round(value/10)*10)+' m';}
 
   function create(map,options){
-    var active=false,sharing=false,confirmed=false,offered=false,following=true,voice=false;
+    var active=false,sharing=false,confirmed=false,following=true,voice=false;
     var position=null,model=null,line=null,lastFetch=0,request=null,generation=0,timer=null,lastSpoken='',routeFailed=false;
     var el=function(id){return document.getElementById(id);};
     var manual=document.createElement('button');manual.type='button';manual.className='primary gps-manual';manual.textContent='Iniciar navegación';manual.hidden=true;
     el('btn-toggle').parentNode.appendChild(manual);
-    var dialog=document.createElement('div');dialog.className='gps-prompt';dialog.hidden=true;
-    dialog.innerHTML='<div class="gps-prompt-card" role="dialog" aria-modal="true" aria-labelledby="gps-question"><h2 id="gps-question">¿Iniciar navegación?</h2><p>Tu ubicación ya se está compartiendo con el cliente. ¿Querés abrir el GPS hacia esta entrega?</p><button type="button" class="primary" data-gps-start>Iniciar navegación</button><button type="button" class="gps-later" data-gps-later>Ahora no</button></div>';
-    document.body.appendChild(dialog);
-    var previousFocus=null;
-    function closePrompt(){dialog.hidden=true;if(previousFocus&&previousFocus.isConnected)previousFocus.focus({preventScroll:true});}
-    dialog.querySelector('[data-gps-start]').addEventListener('click',function(){closePrompt();start();});
-    dialog.querySelector('[data-gps-later]').addEventListener('click',closePrompt);
-    dialog.addEventListener('keydown',function(event){
-      if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closePrompt();}
-      if(event.key==='Tab'){var first=dialog.querySelector('[data-gps-start]'),last=dialog.querySelector('[data-gps-later]');if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}}
-    });
     var panel,turn,detail,notice,voiceButton,centerButton;
     var control=L.control({position:'bottomleft'});
     control.onAdd=function(){
@@ -81,10 +70,6 @@
     function say(text,key){if(!voice||key===lastSpoken||document.hidden)return;lastSpoken=key;cancelSpeech();var speech=new global.SpeechSynthesisUtterance(text);speech.lang='es-AR';speech.rate=1;global.speechSynthesis.speak(speech);}
     function usable(){return position&&Date.now()-position.updatedAt<20000&&position.accuracy<=60;}
     function follow(){if(!active||!following||!usable())return;map.panTo([position.lat,position.lng],{animate:false});centerButton.textContent='Mi ubicación';}
-    function prompt(){
-      if(!sharing||!confirmed||!options.destination()||offered)return;
-      offered=true;previousFocus=document.activeElement;dialog.hidden=false;dialog.querySelector('[data-gps-start]').focus();
-    }
     function start(){
       if(!sharing||!confirmed||!position||!options.destination())return;
       active=true;following=true;panel.hidden=false;manual.hidden=true;
@@ -104,7 +89,7 @@
       }
       model.progress=Math.max(model.progress,projection.along);
       var next=model.turns.find(function(t){return t.at>=model.progress-8;});
-      if(!next){turn.textContent='Estás cerca del destino';detail.textContent='Verificá la dirección y finalizá el GPS para registrar la entrega.';notice.textContent='La entrega requiere ubicación y firma.';cancelSpeech();return;}
+      if(!next){turn.textContent='Estás cerca del destino';detail.textContent='Verificá la dirección y finalizá el GPS para registrar la entrega.';notice.textContent='La entrega requiere la firma del cliente.';cancelSpeech();return;}
       var remaining=Math.max(0,next.at-model.progress),text=instruction(next.step);
       if(next.step.maneuver.type==='arrive'&&remaining<25){turn.textContent='Estás cerca del destino';detail.textContent=dest.direccion||'Verificá la dirección antes de entregar.';notice.textContent='Finalizá el GPS para registrar la firma y la entrega.';say('Estás cerca del destino','arrive');return;}
       turn.textContent=(remaining<20?'Ahora: ':'En '+distanceText(remaining)+': ')+text;
@@ -132,11 +117,12 @@
     manual.addEventListener('click',start);
     document.addEventListener('visibilitychange',function(){if(document.hidden)cancelSpeech();else if(active){render();fetchRoute();}});
     return {
-      sharingStarted:function(){sharing=true;confirmed=false;offered=false;position=null;clearRoute();},
-      sharingStopped:function(){var wasActive=active;sharing=false;confirmed=false;stop();closePrompt();clearRoute();position=null;if(wasActive&&options.collapse)options.collapse();},
+      sharingStarted:function(){sharing=true;confirmed=false;position=null;clearRoute();},
+      sharingStopped:function(){var wasActive=active;sharing=false;confirmed=false;stop();clearRoute();position=null;if(wasActive&&options.collapse)options.collapse();},
       position:function(value){position=value;if(active)follow();else map.panTo([value.lat,value.lng]);render();fetchRoute();},
-      confirmed:function(){if(!sharing)return;confirmed=true;manual.hidden=active;prompt();},
-      destinationChanged:function(){clearRoute();prompt();render();fetchRoute();},
+      confirmed:function(){if(!sharing)return;confirmed=true;manual.hidden=active;},
+      start:start,
+      destinationChanged:function(){clearRoute();render();fetchRoute();},
       gpsError:function(){if(position)position.updatedAt=0;render();},
       stop:stop
     };

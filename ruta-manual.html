@@ -103,6 +103,14 @@
         <label for="route-date">Fecha</label>
         <input type="date" id="route-date" aria-label="Fecha de la ruta">
       </div>
+      <div class="route-date-bar">
+        <label for="route-vehicle">Camioneta</label>
+        <select id="route-vehicle" aria-label="Camioneta que hace la ruta" style="border:0;background:transparent;font-size:16px;width:100%">
+          <option value="">Elegí la camioneta</option>
+          <option value="AD916CR">AD916CR</option>
+          <option value="AD878VB">AD878VB</option>
+        </select>
+      </div>
       <div hidden aria-hidden="true" id="route-fixed-settings">
       <div class="card">
         
@@ -588,6 +596,7 @@
     renderOrders();renderMap();await drawRoute(points);
   }
 
+  document.getElementById('route-vehicle').addEventListener('change',function(){isRouteDirty=true;});
   ['departure-time','service-minutes'].forEach(function(id){
     document.getElementById(id).addEventListener('change',function(){isRouteDirty=true;refreshRoute(false);});
   });
@@ -598,6 +607,7 @@
     origin=Object.assign({},DEFAULT_ORIGIN);
     document.getElementById('departure-time').value='10:00';
     document.getElementById('service-minutes').value='15';
+    document.getElementById('route-vehicle').value='';
     document.getElementById('origin-address').value=DEFAULT_ORIGIN.direccion;
     var originPicked=document.getElementById('origin-picked');
     originPicked.textContent='Salida predeterminada: '+DEFAULT_ORIGIN.direccion;originPicked.style.display='block';
@@ -640,6 +650,7 @@
       origin=selectedRoute.origen||null;
       document.getElementById('departure-time').value=selectedRoute.horaSalida||'10:00';
       document.getElementById('service-minutes').value=selectedRoute.tiempoServicioMinutos||15;
+      document.getElementById('route-vehicle').value=selectedRoute.vehiculoId||'';
       if(origin){
         document.getElementById('origin-address').value=origin.direccion||'';
         var picked=document.getElementById('origin-picked');picked.textContent='Salida: '+(origin.direccion||'Punto guardado');picked.style.display='block';
@@ -667,6 +678,7 @@
   async function saveCurrentRoute(button){
     if(!configured){alert('Configurá Firebase primero.');return false;}
     if(!orders.length){alert('Agregá al menos un pedido.');return false;}
+    if(!document.getElementById('route-vehicle').value){alert('Elegí la camioneta que hace la ruta.');document.getElementById('route-vehicle').focus();return false;}
     await refreshRoute(false);
     if(button){button.disabled=true;button.textContent='Guardando...';}
     try{
@@ -727,6 +739,7 @@
       updates[routePath+'/origen']=origin||null;
       updates[routePath+'/tiempoServicioMinutos']=Math.round(serviceSeconds()/60);
       updates[routePath+'/pedidos']=routeOrders;
+      updates[routePath+'/vehiculoId']=document.getElementById('route-vehicle').value;
       updates[routePath+'/actualizada']=createdAt;
       if(!routeWillBeReplaced){
         updates[routePath+'/publicadaChofer']=false;
