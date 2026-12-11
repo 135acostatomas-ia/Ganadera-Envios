@@ -67,10 +67,8 @@
   @media (max-width:900px){body{padding:10px}.columnas{grid-template-columns:minmax(0,1fr)}#mapa{height:300px}}
   select{min-height:44px;border:1px solid #c9d0e2;border-radius:10px;padding:0 10px;font:400 15px 'Lato',sans-serif;color:var(--tinta);background:#fff}
   button.mini.copiado,button.mini.copiado:hover{background:#1a7a41;border-color:#1a7a41;color:#fff}
-  .elegir-camioneta{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap}
   .nota-copia{margin-top:6px!important;font-weight:700;color:var(--navy)!important}
   .nota-copia textarea{display:block;width:100%;min-height:64px;margin-top:4px;font:400 13px 'Lato',sans-serif}
-  .chofer .solo-oficina{display:none}
   .chofer body{padding:0;background:transparent}
   /* El chofer ve solo el mapa de su recorrido. */
   .chofer header,.chofer #panel main>.fila-botones,.chofer #resumen,.chofer #retiros,.chofer .nota-mapa,.chofer .pie,
@@ -108,7 +106,6 @@
         <button type="button" data-filtro="todos">Un chofer (todo)</button>
         <button type="button" data-filtro="talar">Solo Talar</button>
         <button type="button" data-filtro="brown">Solo Brown</button>
-        <label class="solo-oficina">Camioneta <select id="camioneta"><option value="">Elegir…</option><option>AD916CR</option><option>AD878VB</option></select></label>
         <label>Sale a las <input type="time" id="salida" value="09:00"></label>
         <label>Min. por entrega <input type="number" id="minutos" min="1" max="60" value="10" style="width:80px"></label>
       </div>

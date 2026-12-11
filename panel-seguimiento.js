@@ -104,6 +104,9 @@
         cambios['rutas/' + rutaId + '/estadoRuta'] = 'disponible';
         cambios['rutas/' + rutaId + '/tomadaPor'] = null;
       }
+    } else if (!datos.iniciar) {
+      finales = nuevas.concat(previas.filter(function (s) { return !esta(nuevas, s.pedidoId); }));
+      if (!ruta) cambios['rutas/' + rutaId + '/estadoRuta'] = 'disponible';
     } else {
       previas.forEach(function (s) {
         if (esta(nuevas, s.pedidoId)) return;
@@ -119,7 +122,7 @@
     });
     var r = 'rutas/' + rutaId + '/';
     cambios[r + 'fecha'] = datos.fecha;
-    cambios[r + 'vehiculoId'] = datos.camioneta;
+    if (datos.camioneta) cambios[r + 'vehiculoId'] = datos.camioneta; // solo la pone el chofer
     cambios[r + 'pedidos'] = finales;
     cambios[r + 'ids'] = ids;
     cambios[r + 'publicadaChofer'] = true;

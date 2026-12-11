@@ -627,26 +627,6 @@
     boton.espera = setTimeout(function () { boton.textContent = original; boton.classList.remove('copiado'); }, 4000);
   }
 
-  // Se elige en la misma tarjeta, sin mandar a nadie al principio de la página.
-  function pedirCamioneta(cuerpo, seguir) {
-    var p = nota(cuerpo, '¿Qué camioneta hace este reparto?');
-    var botones = crear('span', 'elegir-camioneta');
-    Array.prototype.forEach.call($('camioneta').options, function (opcion) {
-      if (!opcion.value) return;
-      var b = crear('button', 'mini', opcion.textContent);
-      b.type = 'button';
-      b.addEventListener('click', function () {
-        $('camioneta').value = opcion.value;
-        $('camioneta').dispatchEvent(new Event('change'));
-        p.remove();
-        seguir();
-      });
-      botones.appendChild(b);
-    });
-    p.appendChild(botones);
-    p.scrollIntoView({ block: 'nearest' });
-  }
-
   function copiar(texto, boton, listo, cuerpo) {
     var intento = navigator.clipboard ? navigator.clipboard.writeText(texto) : Promise.reject(new Error('sin portapapeles'));
     return intento.then(function () { marcarCopiado(boton, listo); return true; }).catch(function () {
@@ -662,24 +642,19 @@
 
   function reloj(minutos) { return minutos == null ? '' : hhmm(minutos); }
 
+  // La oficina solo copia el link: la camioneta la elige el chofer al empezar
+  // y desde ese momento el mismo link muestra dónde está.
   async function compartir(pedido, boton, cuerpo) {
-    var camioneta = $('camioneta').value;
-    if (!camioneta) {
-      pedirCamioneta(cuerpo, function () { compartir(pedido, boton, cuerpo); });
-      return;
-    }
-    if (estado.filtro !== 'todos') { nota(cuerpo, 'Para compartir el seguimiento elegí "Un chofer (todo)".'); return; }
+    var anterior = cuerpo.querySelector('.nota-copia');
+    if (anterior) anterior.remove();
     boton.disabled = true;
     boton.textContent = 'Preparando…';
     try {
-      var ruta = datosDeRuta();
-      ruta.camioneta = camioneta;
-      var numeroDe = await GanaderaSeguimiento.publicar(ruta);
+      var numeroDe = await GanaderaSeguimiento.publicar(datosDeRuta());
       var url = new URL('cliente.html?id=' + encodeURIComponent(numeroDe(pedido)), window.location.href).href;
       boton.disabled = false;
       boton.textContent = 'Copiar seguimiento';
-      var copiado = await copiar('Seguimiento de tu pedido · Ganadera Panamericana\n' + url, boton, '✓ Seguimiento copiado', cuerpo);
-      if (copiado) nota(cuerpo, 'Pegalo en el chat del cliente. Va a ver la camioneta cuando el chofer toque "Empezar recorrido" y sea la próxima entrega.');
+      await copiar('Seguimiento de tu pedido · Ganadera Panamericana\n' + url, boton, '✓ Seguimiento copiado', cuerpo);
     } catch (e) {
       boton.disabled = false;
       boton.textContent = 'Copiar seguimiento';
@@ -850,12 +825,6 @@
     b.addEventListener('click', function () { estado.filtro = b.dataset.filtro; marcarControles(); recalcular(); });
   });
   $('salida').addEventListener('change', recalcular);
-  $('camioneta').value = leer('ganadera-camioneta');
-  $('camioneta').addEventListener('change', function () {
-    var elegida = $('camioneta').value;
-    guardar('ganadera-camioneta', elegida);
-    if (elegida && !esChofer) GanaderaSeguimiento.cambiarCamioneta(fechaElegida(), elegida).catch(function () { mostrarAviso('No se pudo cambiar la camioneta. Probá de nuevo.'); });
-  });
   $('minutos').addEventListener('change', recalcular);
   // Se actualiza cada vez que alguien entra: al abrir la página y al volver a ella.
   document.addEventListener('visibilitychange', function () {
