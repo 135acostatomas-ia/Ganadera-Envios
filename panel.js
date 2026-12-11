@@ -20,6 +20,7 @@
   var mapa = null;
   var capa = null;
   var capaCamionetas = null;
+  var capaVista = null;
   var camionetas = [];
   var errorGPS = false;
   var consultandoGPS = false;
@@ -507,7 +508,7 @@
       var texto = crear('div');
       texto.appendChild(crear('b', '', a.titulo));
       texto.appendChild(crear('span', '', a.texto));
-      if (a.buscar) texto.appendChild(buscadorManual(a.item.pedido));
+      if (a.buscar) texto.appendChild(editorUbicacion(a.item.pedido));
       fila.appendChild(texto);
       var ver = enlaceFila(a.item.pedido);
       if (ver) fila.appendChild(ver);
@@ -515,40 +516,98 @@
     });
   }
 
-  function buscadorManual(pedido) {
-    var form = crear('form');
-    var campo = crear('input', 'mini');
-    campo.value = (pedido.direccion || '').replace(/\s+/g, ' ') + (pedido.localidad ? ', ' + pedido.localidad : '');
-    campo.setAttribute('aria-label', 'Dirección a buscar');
-    var boton = crear('button', 'mini', 'Ubicar');
+  // Posibles ubicaciones de una dirección, para elegir la correcta (como el buscador del panel anterior).
+  async function buscarOpciones(calle, localidad) {
+    var caba = esCaba(localidad);
+    var consulta = calle + (caba ? ', Ciudad Autónoma de Buenos Aires' : (localidad ? ', ' + localidad : ''));
+    var opciones = [];
+    function agregar(lat, lng, texto, enLugar) {
+      if (!(lat > -35.15 && lat < -33.95 && lng > -59.35 && lng < -57.80)) return;
+      if (opciones.some(function (o) { return Math.abs(o.lat - lat) < 0.0004 && Math.abs(o.lng - lng) < 0.0004; })) return;
+      opciones.push({ lat: lat, lng: lng, texto: texto, enLugar: enLugar });
+    }
+    try {
+      var r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=6&addressdetails=1&countrycodes=ar&bounded=1' +
+        '&viewbox=-59.35,-33.95,-57.80,-35.15&q=' + encodeURIComponent(consulta), { headers: { 'Accept-Language': 'es' } });
+      (await r.json()).forEach(function (x) {
+        var texto = String(x.display_name || '').replace(/, Argentina$/, '').replace(/, [A-Z]?\d{4}[A-Z]{0,3}$/, '');
+        var lat = Number(x.lat), lng = Number(x.lon);
+        agregar(lat, lng, texto, caba ? enCaba({ lat: lat, lng: lng }) : (localidad ? estaEnLugar(x, localidad) : false));
+      });
+    } catch (e) { /* sigue con la otra fuente */ }
+    try {
+      var url = 'https://apis.datos.gob.ar/georef/api/direcciones?max=3&direccion=' + encodeURIComponent(calle) +
+        (caba ? '&provincia=02' : '&provincia=06' + (localidad ? '&localidad=' + encodeURIComponent(localidad) : ''));
+      var g = await (await fetch(url)).json();
+      (g.direcciones || []).forEach(function (d) {
+        if (d.ubicacion) agregar(d.ubicacion.lat, d.ubicacion.lon, d.nomenclatura || calle, true);
+      });
+    } catch (e) { /* sin esta fuente */ }
+    return opciones.sort(function (a, b) { return Number(b.enLugar) - Number(a.enLugar); }).slice(0, 6);
+  }
+
+  function guardarUbicacion(pedido, punto) {
+    ubicaciones[claveUbicacion(pedido)] = { lat: punto.lat, lng: punto.lng };
+    guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
+    recalcular();
+  }
+
+  function vistaPrevia(punto) {
+    if (!mapa || !capaVista) return;
+    capaVista.clearLayers();
+    if (!punto) return;
+    L.circleMarker([punto.lat, punto.lng], { radius: 14, color: '#1a56db', weight: 4, fillColor: '#1a56db', fillOpacity: 0.25 }).addTo(capaVista);
+    mapa.panTo([punto.lat, punto.lng]);
+  }
+
+  function editorUbicacion(pedido) {
+    var form = crear('form', 'editor-ubic');
+    var partes = calleYAltura(pedido.direccion);
+    var campoDir = crear('input', 'mini');
+    campoDir.value = partes.calle;
+    campoDir.placeholder = 'Calle y altura';
+    campoDir.setAttribute('aria-label', 'Calle y altura');
+    var campoLoc = crear('input', 'mini');
+    campoLoc.value = localidadDe(pedido, partes.resto);
+    campoLoc.placeholder = 'Barrio o localidad';
+    campoLoc.setAttribute('aria-label', 'Barrio o localidad');
+    var boton = crear('button', 'mini', 'Buscar opciones');
     var marcar = crear('button', 'mini', 'Marcar en el mapa');
     marcar.type = 'button';
+    var lista = crear('div', 'opciones');
+    var ayuda = crear('p', 'nota-ubic', 'Cambiá la calle o el barrio y buscá, elegí una opción, marcá el lugar en el mapa o arrastrá el pin numerado.');
     marcar.addEventListener('click', function () {
       if (!mapa) return;
       mapa.off('click');
       marcar.textContent = 'Ahora tocá el mapa';
       $('mapa').scrollIntoView({ behavior: 'smooth', block: 'center' });
-      mapa.once('click', function (e) {
-        ubicaciones[claveUbicacion(pedido)] = { lat: e.latlng.lat, lng: e.latlng.lng };
-        guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
-        recalcular();
-      });
+      mapa.once('click', function (e) { guardarUbicacion(pedido, { lat: e.latlng.lat, lng: e.latlng.lng }); });
     });
-    form.appendChild(campo);
+    form.appendChild(campoDir);
+    form.appendChild(campoLoc);
     form.appendChild(boton);
     form.appendChild(marcar);
+    form.appendChild(lista);
+    form.appendChild(ayuda);
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       boton.disabled = true;
-      var coma = campo.value.indexOf(',');
-      var calle = calleYAltura(coma < 0 ? campo.value : campo.value.slice(0, coma)).calle;
-      var localidad = coma < 0 ? '' : campo.value.slice(coma + 1).trim();
-      buscarDireccion(calle, localidad).then(function (punto) {
-        if (!punto) { boton.disabled = false; boton.textContent = 'No se encontró'; return; }
-        ubicaciones[claveUbicacion(pedido)] = punto;
-        guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
-        recalcular();
-      }).catch(function () { boton.disabled = false; boton.textContent = 'Sin conexión'; });
+      boton.textContent = 'Buscando…';
+      lista.textContent = '';
+      buscarOpciones(campoDir.value.trim(), campoLoc.value.trim()).then(function (opciones) {
+        boton.disabled = false;
+        boton.textContent = 'Buscar opciones';
+        if (!opciones.length) { lista.appendChild(crear('p', 'nota-ubic', 'No encontré esa dirección. Probá con otro barrio o marcala en el mapa.')); return; }
+        opciones.forEach(function (o) {
+          var b = crear('button', 'opcion' + (o.enLugar ? '' : ' dudosa'), o.texto);
+          b.type = 'button';
+          b.addEventListener('mouseenter', function () { vistaPrevia(o); });
+          b.addEventListener('focus', function () { vistaPrevia(o); });
+          b.addEventListener('click', function () { guardarUbicacion(pedido, o); });
+          lista.appendChild(b);
+        });
+        lista.appendChild(crear('p', 'nota-ubic', 'Pasá el cursor por una opción para verla en el mapa y tocala para usarla.'));
+      }).catch(function () { boton.disabled = false; boton.textContent = 'Buscar opciones'; lista.appendChild(crear('p', 'nota-ubic', 'Sin conexión.')); });
     });
     return form;
   }
@@ -643,6 +702,19 @@
     }
     var ver = enlaceFila(p);
     if (ver) acciones.appendChild(ver);
+    if (!esChofer && !p.entregado && item.punto) {
+      var corregir = crear('button', 'mini', 'Corregir ubicación');
+      corregir.type = 'button';
+      var editor = null;
+      corregir.addEventListener('click', function () {
+        if (editor) { editor.remove(); editor = null; corregir.textContent = 'Corregir ubicación'; vistaPrevia(null); return; }
+        editor = editorUbicacion(p);
+        cuerpo.appendChild(editor);
+        corregir.textContent = 'Cerrar';
+        mapa.panTo([item.punto.lat, item.punto.lng]);
+      });
+      acciones.appendChild(corregir);
+    }
     cuerpo.appendChild(acciones);
   }
 
@@ -707,9 +779,11 @@
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(mapa);
       capa = L.layerGroup().addTo(mapa);
       capaCamionetas = L.layerGroup().addTo(mapa);
+      capaVista = L.layerGroup().addTo(mapa);
     }
     mapa.invalidateSize();
     capa.clearLayers();
+    capaVista.clearLayers();
     var limites = [];
     function icono(clase, texto) { return L.divIcon({ className: '', html: '<div class="pin ' + clase + '">' + texto + '</div>', iconSize: [30, 30], iconAnchor: [15, 15] }); }
     Object.keys(RETIROS).forEach(function (c) {
