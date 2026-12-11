@@ -1,0 +1,661 @@
+// Panel de reparto: lee los pedidos de la planilla (vía n8n), los ubica en el mapa
+// y recomienda el orden de entrega y el punto de retiro. No modifica la planilla.
+(function () {
+  'use strict';
+
+  var API = 'https://n8n.marcostudio.link/webhook/ganadera-envios-pedidos';
+  var ZONA_HORARIA = 'America/Argentina/Buenos_Aires';
+  var RETIROS = {
+    talar: { nombre: 'Talar', marca: 'T', direccion: 'Yrigoyen 1815, El Talar', lat: -34.46729, lng: -58.64765 },
+    brown: { nombre: 'Brown', marca: 'B', direccion: 'Alte. Brown 2905, Villa Ballester', lat: -34.55087, lng: -58.55666 }
+  };
+  var MIN_RETIRO = 10;
+
+  var estado = { clave: leer('ganadera-clave-pedidos'), modo: 'hoy', fecha: '', filtro: 'todos', datos: null, plan: null };
+  var ubicaciones = leerJSON('ganadera-ubicaciones') || {};
+  var pedidoActual = 0;
+  var mapa = null;
+  var capa = null;
+
+  function $(id) { return document.getElementById(id); }
+  function leer(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  function guardar(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* sin almacenamiento */ } }
+  function leerJSON(k) { try { return JSON.parse(leer(k)); } catch (e) { return null; } }
+  function crear(tag, clase, texto) {
+    var el = document.createElement(tag);
+    if (clase) el.className = clase;
+    if (texto != null) el.textContent = texto;
+    return el;
+  }
+  function enlace(clase, texto, url) {
+    var a = crear('a', clase, texto);
+    a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    return a;
+  }
+  function norm(s) {
+    return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  }
+  function fechaISO(dias) {
+    var hoy = new Intl.DateTimeFormat('en-CA', { timeZone: ZONA_HORARIA }).format(new Date());
+    var d = new Date(hoy + 'T12:00:00Z');
+    d.setUTCDate(d.getUTCDate() + dias);
+    return d.toISOString().slice(0, 10);
+  }
+  function lunesDeLaSemana() {
+    var dia = new Date(fechaISO(0) + 'T12:00:00Z').getUTCDay();
+    return fechaISO(-((dia + 6) % 7));
+  }
+  function hhmm(min) {
+    var m = Math.round(min);
+    return String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+  }
+  function km(metros) { return Math.round(metros / 1000); }
+
+  // ---------- Interpretación de los datos de la planilla ----------
+
+  function puntosDeSalida(saleDe) {
+    var s = norm(saleDe);
+    var lista = [];
+    if (s.indexOf('talar') >= 0) lista.push('talar');
+    if (s.indexOf('brown') >= 0) lista.push('brown');
+    return lista;
+  }
+
+  function franjaHoraria(pedido) {
+    var s = norm(pedido.franja + ' . ' + pedido.observaciones);
+    var H = '(\\d{1,2})(?:[:.](\\d{2}))?';
+    function min(h, m) {
+      h = Number(h);
+      if (h < 7) h += 12;
+      return h > 23 ? null : h * 60 + Number(m || 0);
+    }
+    var desde = null, hasta = null, r;
+    r = s.match(new RegExp('\\bde (?:las )?' + H + ' (?:hs? )?a (?:las )?' + H)) || norm(pedido.franja).match(new RegExp('^' + H + ' a ' + H));
+    if (r) { desde = min(r[1], r[2]); hasta = min(r[3], r[4]); }
+    if (hasta == null) {
+      r = s.match(new RegExp('(?:hasta|antes de|a mas tardar)(?: las| la)? ' + H)) || s.match(new RegExp(H + ' ?(?:hrs?|hs?)? o antes'));
+      if (r) hasta = min(r[1], r[2]);
+    }
+    if (desde == null) {
+      r = s.match(new RegExp('(?:a partir|despues|desde)(?: de)?(?: las| la)? ' + H));
+      if (r) desde = min(r[1], r[2]);
+    }
+    if (desde == null && hasta == null) {
+      var f = norm(pedido.franja);
+      if (/a la manana|por la manana|temprano/.test(f)) hasta = 13 * 60;
+      else if (/a la tarde|por la tarde/.test(f)) desde = 14 * 60;
+    }
+    return { desde: desde, hasta: hasta };
+  }
+
+  function formaDePago(pedido) {
+    var p = norm(pedido.pago);
+    var o = norm(pedido.observaciones);
+    if (/efectivo|efvo|paga al recibir/.test(p) || /(paga|abona)\w* (en )?(efectivo|efvo)/.test(o)) return 'efectivo';
+    if (!p) return 'falta';
+    if (/cta|cuenta corriente/.test(p)) return 'ctacte';
+    return 'pagado';
+  }
+
+  function importe(texto) {
+    var s = String(texto || '').replace(/[^0-9.,]/g, '');
+    if (!s) return 0;
+    var m = s.match(/[.,](\d{1,2})$/);
+    var entero = (m ? s.slice(0, m.index) : s).replace(/[.,]/g, '');
+    return Number(entero + (m ? '.' + m[1] : '')) || 0;
+  }
+  function pesos(n) { return '$ ' + Math.round(n).toLocaleString('es-AR'); }
+
+  // ---------- Ubicación en el mapa ----------
+
+  function calleYAltura(direccion) {
+    var s = String(direccion || '').replace(/\s+/g, ' ').replace(/\([^)]*\)/g, ' ').trim();
+    [['sgo', 'Santiago'], ['pje', 'Pasaje'], ['av', 'Avenida'], ['tte', 'Teniente'], ['cnel', 'Coronel'], ['gral', 'General']]
+      .forEach(function (par) { s = s.replace(new RegExp('\\b' + par[0] + '\\b\\.?', 'i'), par[1]); });
+    var m = s.match(/^(calle \d+\D{0,4}\d{1,5}|.*?[a-záéíóúñ.]\s*\d{1,5})\b(.*)$/i);
+    if (!m) return { calle: s, resto: '' };
+    var resto = m[2].replace(/\b(entre|esq|esquina|e\/|piso|depto|dpto|dto|pb|torre|lote|timbre|casa|local|y )\b.*$/i, '')
+      .replace(/\d+\s*[°º].*$/, '').replace(/[^a-záéíóúñ ]/gi, ' ').replace(/\s+/g, ' ').trim();
+    return { calle: m[1], resto: resto.length >= 4 ? resto : '' };
+  }
+
+  function localidadDe(pedido, resto) {
+    if (pedido.localidad) return pedido.localidad;
+    var m = String(pedido.observaciones || '').match(/localidad:\s*([^.,\n]+)/i);
+    if (m) return m[1].trim();
+    if (resto) return resto;
+    var zona = String(pedido.zona || '').trim();
+    return /^zona|^retira/i.test(zona) ? '' : zona;
+  }
+
+  function claveUbicacion(pedido) { return norm(pedido.direccion + '|' + pedido.localidad + '|' + pedido.zona); }
+
+  function esperar(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  function buscarEnMapa(consulta) {
+    var url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ar&bounded=1' +
+      '&viewbox=-59.35,-33.95,-57.80,-35.15&q=' + encodeURIComponent(consulta);
+    return fetch(url, { headers: { 'Accept-Language': 'es' } })
+      .then(function (r) { if (!r.ok) throw new Error('mapa'); return r.json(); })
+      .then(function (lista) { return lista.length ? { lat: Number(lista[0].lat), lng: Number(lista[0].lon) } : null; });
+  }
+
+  async function ubicar(pedido) {
+    var clave = claveUbicacion(pedido);
+    if (ubicaciones[clave]) return ubicaciones[clave];
+    var partes = calleYAltura(pedido.direccion);
+    var localidad = localidadDe(pedido, partes.resto);
+    if (/^caba$/i.test(localidad)) localidad = 'Ciudad Autónoma de Buenos Aires';
+    var intentos = [];
+    if (localidad) intentos.push({ q: partes.calle + ', ' + localidad, aprox: false });
+    intentos.push({ q: partes.calle, aprox: true });
+    for (var i = 0; i < intentos.length; i++) {
+      await esperar(1100); // el buscador de mapas admite una consulta por segundo
+      var punto = await buscarEnMapa(intentos[i].q);
+      if (punto) {
+        punto.aprox = intentos[i].aprox;
+        ubicaciones[clave] = punto;
+        guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
+        return punto;
+      }
+    }
+    return null;
+  }
+
+  // ---------- Distancias y orden recomendado ----------
+
+  function lineaRecta(a, b) {
+    var rad = Math.PI / 180;
+    var x = Math.sin((b.lat - a.lat) * rad / 2);
+    var y = Math.sin((b.lng - a.lng) * rad / 2);
+    return 12742000 * Math.asin(Math.sqrt(x * x + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * y * y));
+  }
+
+  async function matriz(puntos) {
+    try {
+      var coords = puntos.map(function (p) { return p.lng + ',' + p.lat; }).join(';');
+      var r = await fetch('https://router.project-osrm.org/table/v1/driving/' + coords + '?annotations=duration,distance');
+      var d = await r.json();
+      if (d.code !== 'Ok') throw new Error('rutas');
+      return { min: d.durations.map(function (f) { return f.map(function (s) { return s / 60; }); }), m: d.distances, estimada: false };
+    } catch (e) {
+      var m = puntos.map(function (a) { return puntos.map(function (b) { return lineaRecta(a, b) * 1.35; }); });
+      return { min: m.map(function (f) { return f.map(function (v) { return v / 25000 * 60; }); }), m: m, estimada: true };
+    }
+  }
+
+  // paradas: {tipo:'retiro'|'entrega', nodo, necesita:[claves], franja}
+  function recorrer(orden, tabla, salida, minEntrega) {
+    var reloj = salida, previo = null, tarde = 0, metros = 0, retirados = {}, horas = [];
+    for (var i = 0; i < orden.length; i++) {
+      var p = orden[i];
+      if (p.tipo === 'entrega' && p.necesita.some(function (n) { return !retirados[n]; })) return null;
+      if (previo) { reloj += tabla.min[previo.nodo][p.nodo]; metros += tabla.m[previo.nodo][p.nodo]; }
+      var llegada = reloj;
+      if (p.franja && p.franja.desde != null && llegada < p.franja.desde) llegada = p.franja.desde;
+      if (p.franja && p.franja.hasta != null && llegada > p.franja.hasta) tarde += llegada - p.franja.hasta;
+      horas.push(llegada);
+      reloj = llegada + (p.tipo === 'retiro' ? MIN_RETIRO : minEntrega);
+      if (p.tipo === 'retiro') retirados[p.punto] = true;
+      previo = p;
+    }
+    return { horas: horas, fin: reloj, metros: metros, costo: reloj + tarde * 20 + metros / 2000 };
+  }
+
+  function mejorOrden(retiros, entregas, tabla, salida, minEntrega) {
+    var orden = retiros.slice();
+    var pendientes = entregas.slice().sort(function (a, b) {
+      return (a.franja.hasta == null ? 9999 : a.franja.hasta) - (b.franja.hasta == null ? 9999 : b.franja.hasta);
+    });
+    pendientes.forEach(function (entrega) {
+      var mejor = null;
+      for (var i = 0; i <= orden.length; i++) {
+        var prueba = orden.slice(0, i).concat([entrega], orden.slice(i));
+        var r = recorrer(prueba, tabla, salida, minEntrega);
+        if (r && (!mejor || r.costo < mejor.costo)) mejor = { orden: prueba, costo: r.costo };
+      }
+      orden = mejor.orden;
+    });
+    var actual = recorrer(orden, tabla, salida, minEntrega);
+    var mejoro = true;
+    while (mejoro && actual) {
+      mejoro = false;
+      for (var a = 0; a < orden.length; a++) {
+        for (var b = 0; b < orden.length; b++) {
+          if (a === b) continue;
+          var prueba = orden.slice();
+          prueba.splice(b, 0, prueba.splice(a, 1)[0]);
+          var r = recorrer(prueba, tabla, salida, minEntrega);
+          if (r && r.costo < actual.costo - 0.01) { orden = prueba; actual = r; mejoro = true; }
+        }
+      }
+    }
+    return { orden: orden, resultado: actual };
+  }
+
+  async function planificar(pedidos) {
+    var claves = ['talar', 'brown'];
+    var puntos = claves.map(function (c) { return RETIROS[c]; });
+    var items = pedidos.map(function (pedido) {
+      var item = { pedido: pedido, punto: ubicaciones[claveUbicacion(pedido)] || null, necesita: puntosDeSalida(pedido.saleDe), franja: franjaHoraria(pedido), nodo: null };
+      if (item.punto) { item.nodo = puntos.length; puntos.push(item.punto); }
+      return item;
+    });
+    var tabla = await matriz(puntos);
+    items.forEach(function (item) {
+      item.sinSalida = !item.necesita.length;
+      if (item.nodo == null) return;
+      var dist = { talar: tabla.m[0][item.nodo], brown: tabla.m[1][item.nodo] };
+      var cerca = dist.talar <= dist.brown ? 'talar' : 'brown';
+      if (item.sinSalida) item.sugerido = cerca;
+      else if (item.necesita.length === 1) {
+        var actual = item.necesita[0];
+        var armadoListo = item.pedido.armado && item.pedido.armado.total && item.pedido.armado.listos >= item.pedido.armado.total;
+        if (!armadoListo && actual !== cerca && dist[actual] - dist[cerca] >= 5000 && dist[cerca] <= dist[actual] * 0.7) {
+          item.conviene = { punto: cerca, cerca: dist[cerca], actual: dist[actual], desde: actual };
+        }
+      }
+    });
+    items.forEach(function (item) {
+      item.salida = item.necesita.length ? item.necesita : (item.sugerido ? [item.sugerido] : []);
+    });
+
+    var visibles = items.filter(function (i) {
+      return estado.filtro === 'todos' || i.salida.indexOf(estado.filtro) >= 0;
+    });
+    var entregas = visibles.filter(function (i) { return !i.pedido.entregado && i.nodo != null; }).map(function (i) {
+      var necesita = estado.filtro === 'todos' ? i.salida : [estado.filtro];
+      return { tipo: 'entrega', item: i, nodo: i.nodo, necesita: necesita, franja: i.franja };
+    });
+    var usados = {};
+    entregas.forEach(function (e) { e.necesita.forEach(function (n) { usados[n] = true; }); });
+    var retiros = claves.filter(function (c) { return usados[c]; }).map(function (c) {
+      return { tipo: 'retiro', punto: c, nodo: claves.indexOf(c) };
+    });
+    var h = ($('salida').value || '09:00').split(':');
+    var salida = Number(h[0]) * 60 + Number(h[1]);
+    var minEntrega = Math.min(60, Math.max(1, Number($('minutos').value) || 10));
+    var mejor = mejorOrden(retiros, entregas, tabla, salida, minEntrega);
+
+    var numero = 0;
+    var paradas = mejor.orden.map(function (p, i) {
+      var parada = { tipo: p.tipo, punto: p.punto, item: p.item, hora: mejor.resultado.horas[i] };
+      if (p.tipo === 'entrega') {
+        parada.numero = ++numero;
+        p.item.numero = parada.numero;
+        p.item.llegada = parada.hora;
+        p.item.tarde = p.item.franja.hasta != null && parada.hora > p.item.franja.hasta;
+      }
+      return parada;
+    });
+    return { items: visibles, paradas: paradas, metros: mejor.resultado.metros, salida: salida, fin: mejor.resultado.fin, estimada: tabla.estimada };
+  }
+
+  // ---------- Pantalla ----------
+
+  function colorDe(item) { return item.salida[0] || 'talar'; }
+
+  function mostrarAviso(texto) {
+    $('aviso').textContent = texto || '';
+    $('aviso').hidden = !texto;
+  }
+
+  function dibujarResumen(plan) {
+    var pedidos = plan.items.map(function (i) { return i.pedido; });
+    var porPunto = { talar: 0, brown: 0 };
+    plan.items.forEach(function (i) { i.salida.forEach(function (s) { porPunto[s]++; }); });
+    var conArmado = pedidos.filter(function (p) { return p.armado; });
+    var armados = conArmado.filter(function (p) { return p.armado.total && p.armado.listos >= p.armado.total; }).length;
+    var efectivo = pedidos.filter(function (p) { return !p.entregado && formaDePago(p) === 'efectivo'; });
+    var total = efectivo.reduce(function (s, p) { return s + importe(p.importe); }, 0);
+    var entregados = pedidos.filter(function (p) { return p.entregado; }).length;
+    var avisos = armarAvisos(plan);
+    var tarjetas = [
+      ['Pedidos', String(pedidos.length), porPunto.talar + ' Talar · ' + porPunto.brown + ' Brown' + (entregados ? ' · ' + entregados + ' entregados' : '')],
+      ['Armados', conArmado.length ? armados + ' de ' + conArmado.length : '—', conArmado.length ? 'según la pestaña Armado' : 'la pestaña Armado muestra otro día'],
+      ['Recorrido', plan.paradas.length ? '≈ ' + km(plan.metros) + ' km' : '—', plan.paradas.length ? 'sale ' + hhmm(plan.salida) + ' · termina ' + hhmm(plan.fin) : 'sin entregas pendientes'],
+      ['Cobrar en efectivo', efectivo.length ? (total ? pesos(total) : 'sin importe') : '$ 0', efectivo.length + (efectivo.length === 1 ? ' pedido' : ' pedidos')],
+      ['Para revisar', String(avisos.length), avisos.length ? 'antes de salir' : 'todo en orden']
+    ];
+    $('resumen').textContent = '';
+    tarjetas.forEach(function (t) {
+      var caja = crear('div', 'caja');
+      caja.appendChild(crear('div', 'kpi-nombre', t[0]));
+      caja.appendChild(crear('div', 'kpi-valor' + (t[0] === 'Para revisar' && avisos.length ? ' alerta' : ''), t[1]));
+      caja.appendChild(crear('div', 'kpi-nota', t[2]));
+      $('resumen').appendChild(caja);
+    });
+
+    $('retiros').textContent = '';
+    Object.keys(RETIROS).forEach(function (c) {
+      if (estado.filtro !== 'todos' && estado.filtro !== c) return;
+      var delPunto = plan.items.filter(function (i) { return i.salida.indexOf(c) >= 0; });
+      var marcados = delPunto.filter(function (i) { return i.pedido.armado; });
+      var listos = marcados.filter(function (i) { return i.pedido.armado.total && i.pedido.armado.listos >= i.pedido.armado.total; }).length;
+      var parada = plan.paradas.filter(function (p) { return p.punto === c; })[0];
+      var texto = delPunto.length + (delPunto.length === 1 ? ' pedido' : ' pedidos');
+      if (marcados.length) texto += ' · ' + listos + ' de ' + marcados.length + (marcados.length === 1 ? ' armado' : ' armados');
+      if (parada) texto += ' · pasar ' + hhmm(parada.hora);
+      var caja = crear('div', 'retiro ' + c);
+      caja.appendChild(crear('b', '', 'Retiro ' + RETIROS[c].nombre));
+      caja.appendChild(crear('span', '', RETIROS[c].direccion));
+      caja.appendChild(crear('strong', '', texto));
+      $('retiros').appendChild(caja);
+    });
+  }
+
+  function armarAvisos(plan) {
+    var avisos = [];
+    function agregar(orden, item, titulo, texto, buscar) {
+      avisos.push({ orden: orden, item: item, titulo: (item.pedido.cliente || 'Sin nombre') + ': ' + titulo, texto: texto, buscar: buscar });
+    }
+    plan.items.forEach(function (i) {
+      var p = i.pedido;
+      if (p.entregado) return;
+      if (!p.direccion) agregar(1, i, 'falta la dirección', 'Cargala en la planilla. No entra en la ruta.');
+      else if (!i.punto) agregar(1, i, 'no encuentro la dirección', p.direccion + '. No entra en la ruta.', true);
+      if (i.tarde) agregar(2, i, 'llegaría tarde', 'Llegada ' + hhmm(i.llegada) + ', pide hasta ' + hhmm(i.franja.hasta) + '. Probá salir antes.');
+      if (i.sinSalida) agregar(3, i, 'falta de dónde sale', i.sugerido ? 'Conviene ' + RETIROS[i.sugerido].nombre + ' (la ruta ya lo toma de ahí).' : 'Completá "Sale de" en la planilla.');
+      if (i.conviene) agregar(4, i, 'conviene que salga de ' + RETIROS[i.conviene.punto].nombre, 'La planilla dice ' + RETIROS[i.conviene.desde].nombre + '. Son ≈ ' + km(i.conviene.cerca) + ' km contra ≈ ' + km(i.conviene.actual) + '.');
+      if (formaDePago(p) === 'falta') agregar(5, i, 'falta el pago', 'El chofer no sabe si tiene que cobrar.');
+      if (i.punto && i.punto.aprox) agregar(6, i, 'verificá la ubicación', 'La dirección no tiene localidad. Miralo en el mapa.', true);
+      if (p.armado && p.armado.listos < p.armado.total) agregar(7, i, 'falta armar', p.armado.listos + ' de ' + p.armado.total + ' productos tildados.');
+      if (p.facturaA) agregar(8, i, 'pide Factura A', 'Que salga con la factura: ' + p.facturaA);
+    });
+    return avisos.sort(function (a, b) { return a.orden - b.orden; });
+  }
+
+  function enlaceFila(pedido) {
+    var base = estado.datos && estado.datos.planilla;
+    return base ? enlace('boton mini', 'Ver fila', base + '&range=A' + Number(pedido.fila)) : null;
+  }
+
+  function dibujarAvisos(plan) {
+    var caja = $('avisos');
+    var avisos = armarAvisos(plan);
+    caja.textContent = '';
+    if (!avisos.length) caja.appendChild(crear('p', 'sub', 'Nada para revisar.'));
+    avisos.forEach(function (a) {
+      var fila = crear('div', 'aviso-item');
+      var texto = crear('div');
+      texto.appendChild(crear('b', '', a.titulo));
+      texto.appendChild(crear('span', '', a.texto));
+      if (a.buscar) texto.appendChild(buscadorManual(a.item.pedido));
+      fila.appendChild(texto);
+      var ver = enlaceFila(a.item.pedido);
+      if (ver) fila.appendChild(ver);
+      caja.appendChild(fila);
+    });
+  }
+
+  function buscadorManual(pedido) {
+    var form = crear('form');
+    var campo = crear('input', 'mini');
+    campo.value = (pedido.direccion || '').replace(/\s+/g, ' ') + (pedido.localidad ? ', ' + pedido.localidad : '');
+    campo.setAttribute('aria-label', 'Dirección a buscar');
+    var boton = crear('button', 'mini', 'Ubicar');
+    form.appendChild(campo);
+    form.appendChild(boton);
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      boton.disabled = true;
+      buscarEnMapa(campo.value).then(function (punto) {
+        if (!punto) { boton.disabled = false; boton.textContent = 'No se encontró'; return; }
+        ubicaciones[claveUbicacion(pedido)] = punto;
+        guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
+        recalcular();
+      }).catch(function () { boton.disabled = false; boton.textContent = 'Sin conexión'; });
+    });
+    return form;
+  }
+
+  function dibujarParadas(plan) {
+    var caja = $('paradas');
+    caja.textContent = '';
+    var entregas = plan.paradas.filter(function (p) { return p.tipo === 'entrega'; });
+    plan.paradas.forEach(function (parada) {
+      var fila = crear('div', 'parada');
+      fila.appendChild(crear('div', 'hora', hhmm(parada.hora)));
+      var cuerpo = crear('div', 'cuerpo');
+      if (parada.tipo === 'retiro') {
+        fila.appendChild(crear('div', 'pin retiro-pin ' + parada.punto, RETIROS[parada.punto].marca));
+        cuerpo.appendChild(crear('b', '', 'Retirar en ' + RETIROS[parada.punto].nombre));
+        var nums = entregas.filter(function (e) { return e.item.salida.indexOf(parada.punto) >= 0; }).map(function (e) { return e.numero; });
+        cuerpo.appendChild(crear('p', '', (nums.length === 1 ? 'Entrega ' : 'Entregas ') + nums.join(', ')));
+      } else {
+        fila.appendChild(crear('div', 'pin ' + colorDe(parada.item), String(parada.numero)));
+        detalleEntrega(cuerpo, parada.item);
+      }
+      fila.appendChild(cuerpo);
+      caja.appendChild(fila);
+    });
+    var fuera = plan.items.filter(function (i) { return i.pedido.entregado || i.nodo == null; });
+    fuera.forEach(function (item) {
+      var fila = crear('div', 'parada');
+      fila.appendChild(crear('div', 'hora', item.pedido.entregado ? '✓' : '—'));
+      var cuerpo = crear('div', 'cuerpo');
+      detalleEntrega(cuerpo, item);
+      fila.appendChild(cuerpo);
+      caja.appendChild(fila);
+    });
+    if (!plan.items.length) caja.appendChild(crear('p', 'sub', 'No hay envíos cargados para este día.'));
+
+    var enlaces = $('enlaces-mapa');
+    enlaces.textContent = '';
+    var destinos = plan.paradas.map(function (p) {
+      var pt = p.tipo === 'retiro' ? RETIROS[p.punto] : p.item.punto;
+      return pt.lat + ',' + pt.lng;
+    });
+    // Google Maps admite pocas paradas por enlace: se parte en tramos.
+    for (var i = 0; i < destinos.length - 1; i += 4) {
+      var tramo = destinos.slice(i, i + 5);
+      var url = 'https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=' + tramo[0] + '&destination=' + tramo[tramo.length - 1];
+      if (tramo.length > 2) url += '&waypoints=' + encodeURIComponent(tramo.slice(1, -1).join('|'));
+      var nombre = destinos.length <= 5 ? 'Abrir recorrido en Google Maps' : 'Maps: tramo ' + (i / 4 + 1);
+      enlaces.appendChild(enlace('boton principal', nombre, url));
+    }
+  }
+
+  function detalleEntrega(cuerpo, item) {
+    var p = item.pedido;
+    var lugar = p.localidad || (/^zona/i.test(p.zona) ? '' : p.zona);
+    cuerpo.appendChild(crear('b', '', (p.cliente || 'Sin nombre') + (lugar ? ' · ' + lugar : '')));
+    cuerpo.appendChild(crear('p', '', (p.direccion || 'Sin dirección') + '\n' + (p.franja ? 'Franja: ' + p.franja : 'Sin franja') + (p.observaciones ? '\n' + p.observaciones : '')));
+    var chips = crear('div', 'chips');
+    function chip(texto, clase) { chips.appendChild(crear('span', 'chip ' + (clase || ''), texto)); }
+    if (p.entregado) chip('Entregado', 'ok');
+    else if (item.tarde) chip('Llega tarde', 'mal');
+    else if (item.nodo != null && item.franja.hasta != null) chip('A tiempo', 'ok');
+    chip(item.salida.length ? 'Sale de ' + item.salida.map(function (s) { return RETIROS[s].nombre; }).join(' y ') : 'Sin punto de retiro', item.sinSalida ? 'mal' : '');
+    if (p.armado) chip(p.armado.listos >= p.armado.total ? 'Armado' : 'Falta armar', p.armado.listos >= p.armado.total ? 'ok' : 'mal');
+    var pago = formaDePago(p);
+    if (pago === 'efectivo') chip('Cobrar ' + (importe(p.importe) ? pesos(importe(p.importe)) : 'en efectivo'));
+    else if (pago === 'falta') chip('Falta el pago', 'mal');
+    else chip(pago === 'ctacte' ? 'Cta. cte.' : 'Pagó');
+    if (p.facturaA) chip('Factura A');
+    if (p.categoria) chip('Cliente ' + p.categoria);
+    if (p.clienteNuevo) chip('Cliente nuevo');
+    cuerpo.appendChild(chips);
+    if (p.detalle) {
+      var det = crear('details');
+      det.appendChild(crear('summary', '', 'Ver pedido' + (p.ticket ? ' · ticket ' + p.ticket : '')));
+      det.appendChild(crear('div', '', p.detalle));
+      cuerpo.appendChild(det);
+    }
+    var acciones = crear('div', 'acciones');
+    if (p.telefono) acciones.appendChild(enlace('boton mini', 'WhatsApp', 'https://wa.me/549' + p.telefono));
+    var ver = enlaceFila(p);
+    if (ver) acciones.appendChild(ver);
+    cuerpo.appendChild(acciones);
+  }
+
+  function dibujarMapa(plan) {
+    if (!window.L) { $('mapa').textContent = 'No se pudo cargar el mapa.'; return; }
+    if (!mapa) {
+      mapa = L.map('mapa', { attributionControl: true }).setView([-34.52, -58.55], 11);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(mapa);
+      capa = L.layerGroup().addTo(mapa);
+    }
+    mapa.invalidateSize();
+    capa.clearLayers();
+    var limites = [];
+    function icono(clase, texto) { return L.divIcon({ className: '', html: '<div class="pin ' + clase + '">' + texto + '</div>', iconSize: [30, 30], iconAnchor: [15, 15] }); }
+    Object.keys(RETIROS).forEach(function (c) {
+      if (estado.filtro !== 'todos' && estado.filtro !== c) return;
+      var r = RETIROS[c];
+      L.marker([r.lat, r.lng], { icon: icono('retiro-pin ' + c, r.marca), title: 'Retiro ' + r.nombre }).addTo(capa);
+      limites.push([r.lat, r.lng]);
+    });
+    plan.items.forEach(function (item) {
+      if (!item.punto) return;
+      var m = L.marker([item.punto.lat, item.punto.lng], {
+        icon: icono(colorDe(item), item.pedido.entregado ? '✓' : Number(item.numero) || '•'),
+        draggable: true, title: item.pedido.cliente
+      }).addTo(capa);
+      m.on('dragend', function () {
+        var pos = m.getLatLng();
+        ubicaciones[claveUbicacion(item.pedido)] = { lat: pos.lat, lng: pos.lng };
+        guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
+        recalcular();
+      });
+      limites.push([item.punto.lat, item.punto.lng]);
+    });
+    if (limites.length > 1) mapa.fitBounds(limites, { padding: [30, 30] });
+    var linea = plan.paradas.map(function (p) { return p.tipo === 'retiro' ? RETIROS[p.punto] : p.item.punto; });
+    if (linea.length < 2) return;
+    var capaActual = capa, turno = pedidoActual, planActual = plan;
+    fetch('https://router.project-osrm.org/route/v1/driving/' + linea.map(function (p) { return p.lng + ',' + p.lat; }).join(';') + '?overview=full&geometries=geojson')
+      .then(function (r) { return r.json(); })
+      .then(function (d) { return d.routes[0].geometry.coordinates.map(function (c) { return [c[1], c[0]]; }); })
+      .catch(function () { return linea.map(function (p) { return [p.lat, p.lng]; }); })
+      .then(function (coords) {
+        if (turno === pedidoActual && estado.plan === planActual) L.polyline(coords, { color: '#d92b2b', weight: 4, opacity: 0.8 }).addTo(capaActual);
+      });
+  }
+
+  function dibujar(plan) {
+    estado.plan = plan;
+    dibujarResumen(plan);
+    dibujarAvisos(plan);
+    dibujarParadas(plan);
+    dibujarMapa(plan);
+  }
+
+  function recalcular() {
+    if (!estado.datos) return;
+    var turno = ++pedidoActual;
+    planificar(estado.datos.pedidos).then(function (plan) {
+      if (turno !== pedidoActual) return;
+      dibujar(plan);
+      var partes = [];
+      if (estado.datos.sinFecha) partes.push(estado.datos.sinFecha + ' pedido(s) en la planilla sin fecha de entrega.');
+      if (plan.estimada && plan.paradas.length) partes.push('Los tiempos son aproximados: el servicio de rutas no respondió.');
+      mostrarAviso(partes.join(' '));
+    }).catch(function () { mostrarAviso('No se pudo calcular la ruta. Tocá Actualizar.'); });
+  }
+
+  // ---------- Carga ----------
+
+  function pedirClave(mensaje) {
+    $('panel').hidden = true;
+    $('selector-dia').hidden = true;
+    $('ingreso').hidden = false;
+    $('ingreso-error').textContent = mensaje || '';
+  }
+
+  function fechaElegida() {
+    return estado.modo === 'hoy' ? fechaISO(0) : estado.modo === 'manana' ? fechaISO(1) : estado.fecha;
+  }
+
+  function marcarControles() {
+    var fecha = fechaElegida();
+    var larga = new Intl.DateTimeFormat('es-AR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(fecha + 'T12:00:00Z'));
+    $('fecha-texto').textContent = larga.charAt(0).toUpperCase() + larga.slice(1) +
+      (estado.datos && estado.datos.fecha === fecha ? ' · actualizado ' + estado.datos.actualizado : '');
+    $('dia-hoy').classList.toggle('activo', estado.modo === 'hoy');
+    $('dia-manana').classList.toggle('activo', estado.modo === 'manana');
+    $('dia-otro').value = fecha;
+    document.querySelectorAll('[data-filtro]').forEach(function (b) {
+      b.classList.toggle('activo', b.dataset.filtro === estado.filtro);
+      b.setAttribute('aria-pressed', String(b.dataset.filtro === estado.filtro));
+    });
+  }
+
+  async function cargar() {
+    if (!estado.clave) { pedirClave(); return; }
+    var turno = ++pedidoActual;
+    var fecha = fechaElegida();
+    $('ingreso').hidden = true;
+    $('selector-dia').hidden = false;
+    $('panel').hidden = false;
+    $('actualizar').disabled = true;
+    if (estado.datos && estado.datos.fecha !== fecha) {
+      estado.datos = null; estado.plan = null;
+      ['resumen', 'retiros', 'avisos', 'paradas', 'enlaces-mapa'].forEach(function (id) { $(id).textContent = ''; });
+      if (capa) capa.clearLayers();
+    }
+    marcarControles();
+    if (!estado.datos) mostrarAviso('Buscando pedidos…');
+    try {
+      var respuesta = await fetch(API + '?fecha=' + fecha, { headers: { 'x-clave-chofer': estado.clave }, cache: 'no-store' });
+      if (turno !== pedidoActual) return;
+      if (respuesta.status === 401) {
+        estado.clave = ''; estado.datos = null;
+        guardar('ganadera-clave-pedidos', '');
+        pedirClave('Clave incorrecta.');
+        return;
+      }
+      var datos = await respuesta.json();
+      if (turno !== pedidoActual) return;
+      if (!datos.ok) { mostrarAviso(datos.error || 'No se pudieron leer los pedidos.'); return; }
+      guardar('ganadera-clave-pedidos', estado.clave);
+      estado.datos = datos;
+      marcarControles();
+      var faltan = datos.pedidos.filter(function (p) { return p.direccion && !ubicaciones[claveUbicacion(p)]; });
+      for (var i = 0; i < faltan.length; i++) {
+        mostrarAviso('Ubicando direcciones en el mapa… ' + (i + 1) + ' de ' + faltan.length);
+        try { await ubicar(faltan[i]); } catch (e) { /* queda como no encontrada */ }
+        if (turno !== pedidoActual) return;
+      }
+      recalcular();
+    } catch (e) {
+      if (turno === pedidoActual) mostrarAviso('Sin conexión. Revisá la señal y tocá Actualizar.');
+    } finally {
+      $('actualizar').disabled = false;
+    }
+  }
+
+  $('ingreso').addEventListener('submit', function (e) {
+    e.preventDefault();
+    estado.clave = $('clave').value.trim().toUpperCase();
+    $('clave').value = '';
+    cargar();
+  });
+  $('dia-hoy').addEventListener('click', function () { estado.modo = 'hoy'; cargar(); });
+  $('dia-manana').addEventListener('click', function () { estado.modo = 'manana'; cargar(); });
+  $('dia-otro').min = lunesDeLaSemana();
+  $('dia-otro').max = fechaISO(7);
+  $('dia-otro').addEventListener('change', function () {
+    var v = $('dia-otro').value;
+    if (!v) return;
+    if (v < $('dia-otro').min || v > $('dia-otro').max) {
+      mostrarAviso('Se puede ver desde el lunes de esta semana hasta 7 días adelante.');
+      return;
+    }
+    estado.modo = v === fechaISO(0) ? 'hoy' : v === fechaISO(1) ? 'manana' : 'otra';
+    estado.fecha = v;
+    cargar();
+  });
+  $('actualizar').addEventListener('click', cargar);
+  document.querySelectorAll('[data-filtro]').forEach(function (b) {
+    b.addEventListener('click', function () { estado.filtro = b.dataset.filtro; marcarControles(); recalcular(); });
+  });
+  $('salida').addEventListener('change', recalcular);
+  $('minutos').addEventListener('change', recalcular);
+  // Se actualiza cada vez que alguien entra: al abrir la página y al volver a ella.
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && estado.clave && !$('panel').hidden && !$('actualizar').disabled) cargar();
+  });
+
+  cargar();
+})();

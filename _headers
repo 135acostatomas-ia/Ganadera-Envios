@@ -11,3 +11,9 @@
   Cache-Control: no-cache, max-age=0, must-revalidate
 /pedidos-chofer.js
   Cache-Control: no-cache, max-age=0, must-revalidate
+
+# Panel de reparto
+/panel.js
+  Cache-Control: no-cache, max-age=0, must-revalidate
+/ruta-manual.html
+  Cache-Control: no-cache, max-age=0, must-revalidate
