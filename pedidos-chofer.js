@@ -81,7 +81,14 @@
   // Primero lo pendiente, como lo dejó el chofer; lo que él no movió queda en el orden de la planilla.
   function enSuOrden(pedidos) {
     var suyo = ordenes()[datos.fecha] || [];
-    function puesto(p, i) { var n = suyo.indexOf(llave(p)); return (estaEntregado(p) ? 1000000 : 0) + (n >= 0 ? n : 1000 + i); }
+    // Con el recorrido en marcha manda el orden guardado en la ruta, el mismo para todos los celulares y paneles.
+    var enLaRuta = {};
+    if (recorridoIniciado()) (ruta.paradas || []).forEach(function (s, i) { enLaRuta[s.pedidoId] = i; });
+    function puesto(p, i) {
+      var n = suyo.indexOf(llave(p)), r = enRuta(p);
+      var base = r && enLaRuta[r.id] != null ? enLaRuta[r.id] : 10000 + (n >= 0 ? n : 1000 + i);
+      return (estaEntregado(p) ? 1000000 : 0) + base;
+    }
     return pedidos.map(function (p, i) { return { p: p, n: puesto(p, i) }; })
       .sort(function (a, b) { return a.n - b.n; })
       .map(function (x) { return x.p; });
