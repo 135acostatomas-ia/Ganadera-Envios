@@ -319,6 +319,10 @@
   }
 
   async function planificar(pedidos) {
+    // Lo que el chofer ya entregó (o se dio por entregado desde la oficina) figura así también en este panel.
+    if (!esChofer && ordenDelChofer && estado.datos && ordenDelChofer.fecha === estado.datos.fecha) {
+      pedidos.forEach(function (p) { if (ordenDelChofer.entregados[GanaderaSeguimiento.llave(p)]) p.entregado = true; });
+    }
     var claves = ['talar', 'brown'];
     var puntos = claves.map(function (c) { return RETIROS[c]; });
     var items = pedidos.map(function (pedido) {
@@ -393,14 +397,15 @@
     ordenDelChofer = null;
     try {
       dejarDeEscucharRuta = GanaderaSeguimiento.observar(fecha, function (ruta) {
-        var orden = {};
+        var orden = {}, entregados = {};
         if (ruta) {
+          Object.keys(ruta.pedidos).forEach(function (k) { if (ruta.pedidos[k].entregado) entregados[k] = true; });
           var puesto = {};
           ruta.paradas.forEach(function (s, i) { puesto[s.pedidoId] = i; });
           Object.keys(ruta.pedidos).forEach(function (k) { if (puesto[ruta.pedidos[k].id] >= 0) orden[k] = puesto[ruta.pedidos[k].id]; });
         }
-        var antes = JSON.stringify(ordenDelChofer && ordenDelChofer.orden), ahora = JSON.stringify(orden);
-        ordenDelChofer = { fecha: fecha, orden: orden };
+        var antes = JSON.stringify(ordenDelChofer && [ordenDelChofer.orden, ordenDelChofer.entregados]), ahora = JSON.stringify([orden, entregados]);
+        ordenDelChofer = { fecha: fecha, orden: orden, entregados: entregados };
         if (antes !== ahora && estado.datos && estado.datos.fecha === fecha) recalcular();
       });
     } catch (e) { dejarDeEscucharRuta = null; rutaEscuchada = ''; }
