@@ -203,8 +203,43 @@
     return id;
   }
 
+  // ---------- Ubicaciones corregidas, compartidas entre la oficina y el celular del chofer ----------
+  // Se guardan en "contadores/ubicaciones" (una de las rutas que la base ya permite escribir).
+
+  function llaveUbicacion(clave) { return String(clave).replace(/[.#$\[\]\/]/g, '_').slice(0, 200); }
+
+  async function leerUbicaciones() {
+    return (await base().ref('contadores/ubicaciones').once('value')).val() || {};
+  }
+
+  // Guarda la corrección para todos y, si el pedido ya está en la ruta del día, mueve también su destino
+  // (así el chofer lo ve sin tener que volver a empezar). modo 'quitar' borra la corrección compartida.
+  async function guardarUbicacion(fecha, pedido, clave, punto, modo) {
+    var cambios = {}, ahora = Date.now();
+    cambios['contadores/ubicaciones/' + llaveUbicacion(clave)] = modo === 'quitar' || !punto ? null : { lat: punto.lat, lng: punto.lng, actualizada: ahora };
+    if (punto) {
+      var rutaId = idRuta(fecha);
+      var ruta = (await base().ref('rutas/' + rutaId).once('value')).val();
+      var id = ruta && ruta.ids && ruta.ids[llave(pedido)];
+      if (id) {
+        cambios['pedidos/' + id + '/destino/lat'] = punto.lat;
+        cambios['pedidos/' + id + '/destino/lng'] = punto.lng;
+        Object.keys(ruta.pedidos || {}).forEach(function (i) {
+          var parada = ruta.pedidos[i];
+          if (parada && parada.pedidoId === id) {
+            cambios['rutas/' + rutaId + '/pedidos/' + i + '/destino/lat'] = punto.lat;
+            cambios['rutas/' + rutaId + '/pedidos/' + i + '/destino/lng'] = punto.lng;
+          }
+        });
+        cambios['rutas/' + rutaId + '/actualizada'] = ahora;
+      }
+    }
+    await base().ref().update(cambios);
+  }
+
   global.GanaderaSeguimiento = {
     llave: llave, publicar: publicar, cambiarCamioneta: cambiarCamioneta,
-    observar: observar, reordenar: reordenar, prepararFirma: prepararFirma
+    observar: observar, reordenar: reordenar, prepararFirma: prepararFirma,
+    llaveUbicacion: llaveUbicacion, leerUbicaciones: leerUbicaciones, guardarUbicacion: guardarUbicacion
   };
 })(window);

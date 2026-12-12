@@ -189,10 +189,10 @@
   function enCaba(p) { return !!p && p.lat > -34.706 && p.lat < -34.526 && p.lng > -58.531 && p.lng < -58.335; }
   // Una sola vez: se descartan las ubicaciones que el buscador había guardado antes de esta corrección
   // (algunas caían en otro barrio o partido con el mismo nombre). Las que se marcaron a mano en el mapa se conservan.
-  if (leer('ganadera-ubicaciones-version') !== '2') {
+  if (leer('ganadera-ubicaciones-version') !== '3') {
     Object.keys(ubicaciones).forEach(function (k) { if ('aprox' in ubicaciones[k]) delete ubicaciones[k]; });
     guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
-    guardar('ganadera-ubicaciones-version', '2');
+    guardar('ganadera-ubicaciones-version', '3');
   }
 
   async function buscarDireccion(calle, localidad) {
@@ -228,6 +228,9 @@
       if (punto) { punto.aprox = false; return punto; }
     }
     for (var k = 0; k < variantes.length && !punto; k++) punto = await enMapa(variantes[k]);
+    // Calles con el mismo nombre hay en la Ciudad y en el Gran Buenos Aires: si el pedido es de una localidad
+    // del Gran Buenos Aires, no se da por buena una calle de la Ciudad (queda "no encuentro", para corregirla).
+    if (punto && localidad && !esCaba(localidad) && enCaba(punto)) punto = null;
     if (punto) punto.aprox = true;
     return punto;
   }
@@ -546,9 +549,39 @@
     return opciones.sort(function (a, b) { return Number(b.enLugar) - Number(a.enLugar); }).slice(0, 6);
   }
 
+  // La corrección se guarda también en la base compartida: así la ven el panel de la oficina y el celular del
+  // chofer, y si el pedido ya está en la ruta del día se mueve su destino.
+  function compartirUbicacion(pedido, punto, modo) {
+    if (!window.GanaderaSeguimiento || !estado.datos) return Promise.resolve();
+    return GanaderaSeguimiento.guardarUbicacion(estado.datos.fecha, pedido, claveUbicacion(pedido), punto, modo)
+      .then(function () { mostrarAviso('Ubicación guardada: ahora también la ve el chofer.'); })
+      .catch(function () { mostrarAviso('Se guardó en este equipo, pero no se pudo compartir con el chofer. Revisá la señal.'); });
+  }
+
+  // Trae las ubicaciones corregidas por otros (oficina o chofer). Devuelve true si cambió alguna.
+  async function traerUbicacionesCompartidas(pedidos) {
+    if (!window.GanaderaSeguimiento || !pedidos) return false;
+    var cambio = false;
+    try {
+      var compartidas = await GanaderaSeguimiento.leerUbicaciones();
+      pedidos.forEach(function (p) {
+        var clave = claveUbicacion(p);
+        var c = compartidas[GanaderaSeguimiento.llaveUbicacion(clave)];
+        if (!c || typeof c.lat !== 'number' || typeof c.lng !== 'number') return;
+        var actual = ubicaciones[clave];
+        if (actual && Math.abs(actual.lat - c.lat) < 1e-6 && Math.abs(actual.lng - c.lng) < 1e-6) return;
+        ubicaciones[clave] = { lat: c.lat, lng: c.lng };
+        cambio = true;
+      });
+      if (cambio) guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
+    } catch (e) { /* sin conexión: se sigue con lo que hay */ }
+    return cambio;
+  }
+
   function guardarUbicacion(pedido, punto) {
     ubicaciones[claveUbicacion(pedido)] = { lat: punto.lat, lng: punto.lng };
     guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
+    compartirUbicacion(pedido, { lat: punto.lat, lng: punto.lng }, 'guardar');
     recalcular();
   }
 
@@ -594,7 +627,9 @@
       automatica.textContent = 'Buscando…';
       delete ubicaciones[claveUbicacion(pedido)];
       guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
-      ubicar(pedido).catch(function () { return null; }).then(recalcular);
+      ubicar(pedido).catch(function () { return null; })
+        .then(function (punto) { return compartirUbicacion(pedido, punto ? { lat: punto.lat, lng: punto.lng } : null, 'quitar'); })
+        .then(recalcular);
     });
     form.appendChild(automatica);
     form.appendChild(lista);
@@ -979,6 +1014,8 @@
       guardar('ganadera-clave-pedidos', estado.clave);
       estado.datos = datos;
       marcarControles();
+      await traerUbicacionesCompartidas(datos.pedidos);
+      if (turno !== pedidoActual) return;
       var faltan = datos.pedidos.filter(function (p) { return p.direccion && !ubicaciones[claveUbicacion(p)]; });
       for (var i = 0; i < faltan.length; i++) {
         mostrarAviso('Ubicando direcciones en el mapa… ' + (i + 1) + ' de ' + faltan.length);
@@ -1026,6 +1063,12 @@
   });
 
   setInterval(buscarCamionetas, 60000);
+  // Cada minuto se fija si alguien corrigió una ubicación (la oficina desde el panel o el chofer desde su celular).
+  setInterval(function () {
+    if (document.hidden || !estado.datos || !estado.clave) return;
+    var turno = pedidoActual;
+    traerUbicacionesCompartidas(estado.datos.pedidos).then(function (cambio) { if (cambio && turno === pedidoActual) recalcular(); });
+  }, 60000);
 
   var pedida = /[?&]fecha=(\d{4}-\d{2}-\d{2})/.exec(window.location.search);
   if (esChofer && pedida) { estado.modo = 'otra'; estado.fecha = pedida[1]; }
