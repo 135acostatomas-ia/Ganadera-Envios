@@ -295,9 +295,9 @@
     <div class="delivery-box" id="delivery-box">
       <p class="title">Confirmación de entrega</p>
       <p id="sig-cliente"></p>
-      <canvas id="sig" width="600" height="110"></canvas>
+      <canvas id="sig" width="600" height="110" hidden></canvas>
       <div class="sig-actions">
-        <button class="ghost" id="btn-clear-sig">Borrar firma</button>
+        <button class="ghost" id="btn-clear-sig" hidden>Borrar firma</button>
         <button class="primary" id="btn-confirm-delivery" style="width:auto;">Confirmar entrega</button>
       </div>
       <span class="status-line" id="delivery-status"></span>
@@ -510,7 +510,6 @@
   document.getElementById('btn-confirm-delivery').addEventListener('click', async function(){
     if(!configured){document.getElementById('delivery-status').innerHTML='<span style="color:var(--red)">Configurá Firebase primero.</span>';return;}
     if(orderLocked){document.getElementById('delivery-status').innerHTML='<span style="color:var(--red)">Esta entrega ya fue confirmada.</span>';return;}
-    if(!hasSignature){document.getElementById('delivery-status').innerHTML='<span style="color:var(--red)">Pedile al cliente que firme.</span>';return;}
     var button=this,confirmedAt=Date.now(),dataUrl=canvas.toDataURL('image/png');
     button.disabled=true;button.textContent='Guardando...';
     try{
@@ -518,7 +517,7 @@
         db.ref('pedidos/'+orderId).transaction(function(current){
           if(!current||current.estado==='entregado'||(current.entrega&&current.entrega.confirmado))return;
           current.estado='entregado';
-          current.entrega={confirmado:true,firma:dataUrl,hora:confirmedAt,ubicacion:current.posicion||lastPhonePosition||null};
+          current.entrega={confirmado:true,sinFirma:true,hora:confirmedAt,ubicacion:current.posicion||lastPhonePosition||null};
           return current;
         },function(error,committed,snapshot){
           if(error){reject(error);return;}

@@ -170,27 +170,37 @@
     mostrar();
   }
 
-  function firmar(pedido, boton) {
+  // Un toque pide confirmar y el segundo marca la entrega; sin firma del cliente.
+  function entregar(pedido, boton) {
+    if (!boton.dataset.confirmar) {
+      boton.dataset.confirmar = '1';
+      boton.textContent = 'Tocá otra vez para confirmar';
+      setTimeout(function () { if (boton.isConnected && !boton.disabled) { delete boton.dataset.confirmar; boton.textContent = 'Marcar entregado'; } }, 4000);
+      return;
+    }
     boton.disabled = true;
-    var rutaId = ruta.id;
-    GanaderaSeguimiento.prepararFirma(datos.fecha, pedido).then(function (id) {
-      window.location.href = 'chofer.html?id=' + encodeURIComponent(id) + '&volverRuta=' + encodeURIComponent(rutaId) + '&volverInicio=1&firma=1';
+    boton.textContent = 'Guardando…';
+    GanaderaSeguimiento.marcarEntregado(datos.fecha, pedido).then(function () {
+      pedido.entregado = true;
+      dibujar();
+      mapaDelReparto();
     }).catch(function () {
       boton.disabled = false;
-      aviso('No se pudo abrir la firma. Revisá la señal.');
+      delete boton.dataset.confirmar;
+      boton.textContent = 'Marcar entregado';
+      aviso('No se pudo marcar la entrega. Revisá la señal.');
     });
   }
 
-  // La entrega se confirma únicamente con la firma del cliente.
   function accionesDeEntrega(card, pedido) {
     if (estaEntregado(pedido) || datos.fecha !== hoyISO()) return;
     if (!recorridoIniciado()) {
-      card.appendChild(crear('p', 'po-nota', 'Para firmar la entrega, empezá el recorrido en Ruta armada.'));
+      card.appendChild(crear('p', 'po-nota', 'Para marcar la entrega, empezá el recorrido en Ruta armada.'));
       return;
     }
-    var b = crear('button', 'po-entregar', 'Firmar entrega');
+    var b = crear('button', 'po-entregar', 'Marcar entregado');
     b.type = 'button';
-    b.addEventListener('click', function () { firmar(pedido, b); });
+    b.addEventListener('click', function () { entregar(pedido, b); });
     card.appendChild(b);
   }
 
@@ -487,7 +497,7 @@
 
     var nota = panelRuta.nota;
     nota.textContent = '';
-    if (mio) nota.appendChild(crear('p', '', 'Recorrido iniciado. Cada entrega se firma en Pedidos.'));
+    if (mio) nota.appendChild(crear('p', '', 'Recorrido iniciado. Cada entrega se marca en Pedidos.'));
     var patente = iniciado && ruta.vehiculoId;
     if (patente) {
       var linea = crear('p', '', 'Camioneta ' + patente + ' · ');

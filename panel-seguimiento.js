@@ -190,6 +190,19 @@
 
   // Número de pedido para firmar. Si no está en el recorrido (dirección que no aparece
   // en el mapa, pedido recién cargado) se crea en el momento, así nadie queda sin firma.
+  // La entrega se confirma con un toque del chofer, sin firma del cliente.
+  async function marcarEntregado(fecha, pedido) {
+    var id = await prepararFirma(fecha, pedido), ahora = Date.now();
+    var resultado = await base().ref('pedidos/' + id).transaction(function (actual) {
+      if (!actual || actual.estado === 'entregado' || (actual.entrega && actual.entrega.confirmado)) return;
+      actual.estado = 'entregado';
+      actual.entrega = { confirmado: true, hora: ahora, sinFirma: true, ubicacion: actual.posicion || null };
+      return actual;
+    }, undefined, false);
+    await base().ref('rutas/' + idRuta(fecha) + '/actualizada').set(ahora);
+    return { id: id, confirmado: !!resultado.committed };
+  }
+
   async function prepararFirma(fecha, pedido) {
     var ruta = 'rutas/' + idRuta(fecha), k = llave(pedido);
     var id = (await base().ref(ruta + '/ids/' + k).once('value')).val();
@@ -239,7 +252,7 @@
 
   global.GanaderaSeguimiento = {
     llave: llave, publicar: publicar, cambiarCamioneta: cambiarCamioneta,
-    observar: observar, reordenar: reordenar, prepararFirma: prepararFirma,
+    observar: observar, reordenar: reordenar, prepararFirma: prepararFirma, marcarEntregado: marcarEntregado,
     llaveUbicacion: llaveUbicacion, leerUbicaciones: leerUbicaciones, guardarUbicacion: guardarUbicacion
   };
 })(window);
