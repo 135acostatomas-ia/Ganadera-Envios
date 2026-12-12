@@ -344,6 +344,12 @@
       var necesita = estado.filtro === 'todos' ? i.salida : [estado.filtro];
       return { tipo: 'entrega', item: i, nodo: i.nodo, necesita: necesita, franja: i.franja };
     });
+    // En la oficina, si el chofer ya armó o cambió su recorrido, se muestra ese mismo orden.
+    var delChofer = !esChofer && ordenDelChofer && ordenDelChofer.fecha === (estado.datos && estado.datos.fecha) && Object.keys(ordenDelChofer.orden).length ? ordenDelChofer.orden : null;
+    if (delChofer) {
+      var sinPuesto = function (e) { var n = delChofer[GanaderaSeguimiento.llave(e.item.pedido)]; return n >= 0 ? n : 100000; };
+      entregas.sort(function (a, b) { return sinPuesto(a) - sinPuesto(b); });
+    }
     var usados = {};
     entregas.forEach(function (e) { e.necesita.forEach(function (n) { usados[n] = true; }); });
     var retiros = claves.filter(function (c) { return usados[c]; }).map(function (c) {
@@ -353,7 +359,7 @@
     var salida = Number(h[0]) * 60 + Number(h[1]);
     var minEntrega = Math.min(60, Math.max(1, Number($('minutos').value) || 10));
     var mejor;
-    if (suyas) {
+    if (suyas || delChofer) {
       var enOrden = [], pasados = {};
       entregas.forEach(function (e) {
         e.necesita.forEach(function (n) {
@@ -375,7 +381,29 @@
       }
       return parada;
     });
-    return { items: visibles, paradas: paradas, metros: mejor.resultado.metros, salida: salida, fin: mejor.resultado.fin, estimada: tabla.estimada };
+    return { delChofer: !!delChofer, items: visibles, paradas: paradas, metros: mejor.resultado.metros, salida: salida, fin: mejor.resultado.fin, estimada: tabla.estimada };
+  }
+
+  // Orden de la ruta del día tal como la tiene el chofer (se actualiza solo cuando él mueve las tarjetas).
+  var ordenDelChofer = null, dejarDeEscucharRuta = null, rutaEscuchada = '';
+  function escucharOrdenDelChofer(fecha) {
+    if (esChofer || rutaEscuchada === fecha) return;
+    if (dejarDeEscucharRuta) { dejarDeEscucharRuta(); dejarDeEscucharRuta = null; }
+    rutaEscuchada = fecha;
+    ordenDelChofer = null;
+    try {
+      dejarDeEscucharRuta = GanaderaSeguimiento.observar(fecha, function (ruta) {
+        var orden = {};
+        if (ruta) {
+          var puesto = {};
+          ruta.paradas.forEach(function (s, i) { puesto[s.pedidoId] = i; });
+          Object.keys(ruta.pedidos).forEach(function (k) { if (puesto[ruta.pedidos[k].id] >= 0) orden[k] = puesto[ruta.pedidos[k].id]; });
+        }
+        var antes = JSON.stringify(ordenDelChofer && ordenDelChofer.orden), ahora = JSON.stringify(orden);
+        ordenDelChofer = { fecha: fecha, orden: orden };
+        if (antes !== ahora && estado.datos && estado.datos.fecha === fecha) recalcular();
+      });
+    } catch (e) { dejarDeEscucharRuta = null; rutaEscuchada = ''; }
   }
 
   function listaDelChofer() {
@@ -949,6 +977,7 @@
       dibujar(plan);
       var partes = [];
       if (esChofer) { mostrarAviso(''); avisarMapaListo(plan); return; }
+      if (plan.delChofer) partes.push('El orden de las paradas es el que dejó el chofer en su celular.');
       if (estado.datos.sinFecha) partes.push(estado.datos.sinFecha + ' pedido(s) en la planilla sin fecha de entrega.');
       if (plan.estimada && plan.paradas.length) partes.push('Los tiempos son aproximados: el servicio de rutas no respondió.');
       mostrarAviso(partes.join(' '));
@@ -1014,6 +1043,7 @@
       guardar('ganadera-clave-pedidos', estado.clave);
       estado.datos = datos;
       marcarControles();
+      escucharOrdenDelChofer(fecha);
       await traerUbicacionesCompartidas(datos.pedidos);
       if (turno !== pedidoActual) return;
       var faltan = datos.pedidos.filter(function (p) { return p.direccion && !ubicaciones[claveUbicacion(p)]; });
