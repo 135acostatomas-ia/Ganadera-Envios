@@ -264,7 +264,23 @@
     await ref.update(cambios);
   }
 
+  // Registro de llegada: el proceso del GPS anota, minuto a minuto, cuando la camioneta está a 300 m o menos de la puerta.
+  // Devuelve, por pedido (llave), la lista ordenada de {t, m} (hora en milisegundos y metros).
+  async function leerCerca(fecha) {
+    var ruta = (await base().ref('rutas/' + idRuta(fecha)).once('value')).val();
+    var ids = (ruta && ruta.ids) || {}, claves = Object.keys(ids);
+    var lecturas = await Promise.all(claves.map(function (k) { return base().ref('pedidos/' + ids[k] + '/cerca').once('value'); }));
+    var salida = {};
+    claves.forEach(function (k, i) {
+      var v = lecturas[i].val();
+      var puntos = Object.keys(v || {}).map(function (h) { return { t: Number(v[h].t), m: Number(v[h].m) }; }).sort(function (a, b) { return a.t - b.t; });
+      if (puntos.length) salida[k] = puntos;
+    });
+    return salida;
+  }
+
   global.GanaderaSeguimiento = {
+    leerCerca: leerCerca,
     renombrarPedido: renombrarPedido,
     llave: llave, publicar: publicar, cambiarCamioneta: cambiarCamioneta,
     observar: observar, reordenar: reordenar, prepararFirma: prepararFirma, marcarEntregado: marcarEntregado,

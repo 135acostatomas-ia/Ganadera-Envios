@@ -432,6 +432,35 @@
         if (antes !== ahora && estado.datos && estado.datos.fecha === fecha) recalcular();
       });
     } catch (e) { dejarDeEscucharRuta = null; rutaEscuchada = ''; }
+    setTimeout(actualizarLlegadas, 2000);
+  }
+
+  // Cuándo estuvo la camioneta en la puerta de cada pedido (lo anota el proceso del GPS). Solo tiene sentido hoy.
+  var llegadas = { fecha: '', porLlave: {} };
+  function actualizarLlegadas() {
+    if (esChofer || !estado.datos || estado.datos.fecha !== fechaISO(0) || document.hidden) return;
+    var fecha = estado.datos.fecha;
+    try {
+      GanaderaSeguimiento.leerCerca(fecha).then(function (porLlave) {
+        var antes = JSON.stringify(llegadas.porLlave);
+        llegadas = { fecha: fecha, porLlave: porLlave };
+        if (antes !== JSON.stringify(porLlave) && estado.datos && estado.datos.fecha === fecha) recalcular();
+      }).catch(function () {});
+    } catch (e) {}
+  }
+  setInterval(actualizarLlegadas, 60000);
+
+  // "Camioneta en la puerta 10:12 a 10:19 (más cerca: 35 m)" o "pasó a 180 m a las 10:12".
+  function textoLlegada(pedido) {
+    if (llegadas.fecha !== (estado.datos && estado.datos.fecha)) return '';
+    var puntos = llegadas.porLlave[GanaderaSeguimiento.llave(pedido)];
+    if (!puntos || !puntos.length) return '';
+    var hora = function (t) { return new Date(t).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Argentina/Buenos_Aires' }); };
+    var cerca = puntos.filter(function (x) { return x.m <= 100; });
+    var mejor = puntos.reduce(function (a, b) { return b.m < a.m ? b : a; });
+    if (!cerca.length) return 'La camioneta pasó a ' + mejor.m + ' m a las ' + hora(mejor.t) + ' (no llegó a la puerta).';
+    var desde = hora(cerca[0].t), hasta = hora(cerca[cerca.length - 1].t);
+    return 'La camioneta estuvo en la puerta ' + (desde === hasta ? 'a las ' + desde : 'de ' + desde + ' a ' + hasta) + ' (más cerca: ' + mejor.m + ' m).';
   }
 
   function listaDelChofer() {
@@ -1077,6 +1106,8 @@
     cuerpo.appendChild(dirFila);
 
     cuerpo.appendChild(crear('p', '', (p.franja ? 'Franja: ' + p.franja : 'Sin franja') + (p.observaciones ? '\n' + p.observaciones : '')));
+    var llego = textoLlegada(p);
+    if (llego) cuerpo.appendChild(crear('p', 'llegada-camioneta', llego));
     cuerpo.appendChild(chipsDe(item, function (cajaPago, botonPago) {
       botonPago.addEventListener('click', function () {
         var abierto = cajaPago.querySelector('.menu-tarjeta');
