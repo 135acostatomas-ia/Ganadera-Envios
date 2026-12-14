@@ -227,6 +227,17 @@
     return calle + ', Buenos Aires, Argentina';
   }
 
+  // Que el chofer sepa de un vistazo si tiene que cobrar o si el cliente ya pagó.
+  function formaDePago(pedido) {
+    var limpio = function (s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); };
+    var p = limpio(pedido.pago);
+    var o = limpio(pedido.observaciones);
+    if (/efectivo|efvo|paga al recibir/.test(p) || /(paga|abona)\w* (en )?(efectivo|efvo)/.test(o)) return { clase: 'cobrar', texto: 'Cobrar en efectivo' };
+    if (!p) return { clase: 'falta', texto: 'Pago sin cargar: confirmalo con la oficina' };
+    if (/cta|cuenta corriente/.test(p)) return { clase: 'ctacte', texto: 'Cuenta corriente: no se cobra' };
+    return { clase: 'pagado', texto: 'Ya pagó · ' + pedido.pago };
+  }
+
   function tarjeta(pedido) {
     var hecho = estaEntregado(pedido);
     var estado = hecho ? 'Entregado' : 'Pendiente';
@@ -273,8 +284,9 @@
       card.appendChild(ver);
     }
 
-    var pago = crear('div', 'po-pago');
-    pago.appendChild(crear('span', '', pedido.pago || 'Pago sin cargar'));
+    var forma = formaDePago(pedido);
+    var pago = crear('div', 'po-pago ' + forma.clase);
+    pago.appendChild(crear('span', 'po-pago-texto', forma.texto));
     if (pedido.importe) pago.appendChild(crear('b', '', pedido.importe));
     card.appendChild(pago);
 
@@ -686,6 +698,8 @@
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden && clave) cargar();
   });
+  // Y mientras está abierta, cada tanto, para ver los cambios que hace la oficina (por ejemplo, un pago).
+  setInterval(function () { if (!document.hidden && clave && datos) cargar(); }, 90000);
 
   verPestana(leer('ganadera-pestana'));
   cargar();

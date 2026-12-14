@@ -1077,7 +1077,43 @@
     cuerpo.appendChild(dirFila);
 
     cuerpo.appendChild(crear('p', '', (p.franja ? 'Franja: ' + p.franja : 'Sin franja') + (p.observaciones ? '\n' + p.observaciones : '')));
-    cuerpo.appendChild(chipsDe(item));
+    cuerpo.appendChild(chipsDe(item, function (cajaPago, botonPago) {
+      botonPago.addEventListener('click', function () {
+        var abierto = cajaPago.querySelector('.menu-tarjeta');
+        cerrarMenus();
+        if (abierto) return;
+        var actual = String(p.pago || '').trim();
+        var formas = [
+          { texto: 'Efectivo · lo cobra el chofer', valor: 'EFECTIVO' },
+          { texto: 'Transferencia · ya pagó', valor: 'TRANSFERENCIA' },
+          { texto: 'Link de pago · ya pagó', valor: 'LINK DE PAGO' },
+          { texto: 'Cuenta corriente', valor: 'CTA CTE' },
+          { texto: 'Regalo', valor: 'REGALO' }
+        ];
+        if (actual && !formas.some(function (f) { return norm(f.valor) === norm(actual); })) formas.unshift({ texto: actual, valor: actual });
+        var ops = formas.map(function (f) {
+          var es = actual && norm(f.valor) === norm(actual);
+          return {
+            texto: (es ? '✓ ' : '') + f.texto,
+            accion: function () { guardarPago(f.valor); }
+          };
+        });
+        if (actual) ops.push({ texto: 'Sacar el pago (queda sin cargar)', accion: function () { guardarPago(''); } });
+        menuDe(cajaPago, ops, false);
+      });
+      async function guardarPago(valor) {
+        botonPago.disabled = true;
+        botonPago.textContent = 'Guardando…';
+        try {
+          await guardarEnPlanilla(p, { pago: valor });
+          cargar();
+        } catch (err) {
+          botonPago.disabled = false;
+          botonPago.textContent = 'No se pudo guardar';
+          avisoTemporal(cuerpo, err && err.message && !/fetch|network/i.test(err.message) ? err.message : 'Sin conexión. Probá de nuevo.');
+        }
+      }
+    }));
 
     // Pedido: se mira y, al lado, se edita.
     var pedidoCaja = crear('div', 'pedido-caja');
@@ -1124,7 +1160,7 @@
     cuerpo.appendChild(pedidoCaja);
   }
 
-  function chipsDe(item) {
+  function chipsDe(item, alPago) {
     var p = item.pedido;
     var chips = crear('div', 'chips');
     function chip(texto, clase) { chips.appendChild(crear('span', 'chip ' + (clase || ''), texto)); }
@@ -1134,9 +1170,20 @@
     chip(item.salida.length ? 'Sale de ' + item.salida.map(function (s) { return RETIROS[s].nombre; }).join(' y ') : (p.saleDe ? 'No entiendo "Sale de": ' + p.saleDe : 'Falta de dónde sale'), item.sinSalida ? 'mal' : '');
     if (p.armado) chip(p.armado.listos >= p.armado.total ? 'Armado' : 'Falta armar', p.armado.listos >= p.armado.total ? 'ok' : 'mal');
     var pago = formaDePago(p);
-    if (pago === 'efectivo') chip('Cobrar ' + (importe(p.importe) ? pesos(importe(p.importe)) : 'en efectivo'));
-    else if (pago === 'falta') chip('Falta el pago', 'mal');
-    else chip(pago === 'ctacte' ? 'Cta. cte.' : 'Pagó');
+    var textoPago = pago === 'efectivo' ? 'Cobrar ' + (importe(p.importe) ? pesos(importe(p.importe)) : 'en efectivo')
+      : pago === 'falta' ? 'Falta el pago'
+      : pago === 'ctacte' ? 'Cta. cte.'
+      : 'Pagó' + (p.pago ? ' · ' + p.pago : '');
+    var clasePago = pago === 'falta' ? 'mal' : (pago === 'pagado' ? 'ok' : '');
+    if (alPago) {
+      var cajaPago = crear('span', 'menu-caja');
+      var botonPago = crear('button', 'chip chip-boton ' + clasePago, textoPago + ' ▾');
+      botonPago.type = 'button';
+      botonPago.setAttribute('aria-haspopup', 'menu');
+      alPago(cajaPago, botonPago);
+      cajaPago.appendChild(botonPago);
+      chips.appendChild(cajaPago);
+    } else chip(textoPago, clasePago);
     if (!p.entregado && p.direccion && !item.punto) chip('No encontré la dirección', 'mal');
     if (p.facturaA) chip('Factura A');
     if (p.categoria) chip('Cliente ' + p.categoria);
