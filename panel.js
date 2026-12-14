@@ -753,6 +753,7 @@
     if (pago === 'efectivo') chip('Cobrar ' + (importe(p.importe) ? pesos(importe(p.importe)) : 'en efectivo'));
     else if (pago === 'falta') chip('Falta el pago', 'mal');
     else chip(pago === 'ctacte' ? 'Cta. cte.' : 'Pagó');
+    if (!p.entregado && p.direccion && !item.punto) chip('No encontré la dirección', 'mal');
     if (p.facturaA) chip('Factura A');
     if (p.categoria) chip('Cliente ' + p.categoria);
     if (p.clienteNuevo) chip('Cliente nuevo');
@@ -780,16 +781,17 @@
     }
     var ver = enlaceFila(p);
     if (ver) acciones.appendChild(ver);
-    if (!esChofer && !p.entregado && item.punto) {
-      var corregir = crear('button', 'mini', 'Corregir ubicación');
+    if (!esChofer && !p.entregado && (item.punto || p.direccion)) {
+      var textoCorregir = item.punto ? 'Corregir ubicación' : 'Ubicar a mano';
+      var corregir = crear('button', 'mini', textoCorregir);
       corregir.type = 'button';
       var editor = null;
       corregir.addEventListener('click', function () {
-        if (editor) { editor.remove(); editor = null; corregir.textContent = 'Corregir ubicación'; vistaPrevia(null); return; }
+        if (editor) { editor.remove(); editor = null; corregir.textContent = textoCorregir; vistaPrevia(null); return; }
         editor = editorUbicacion(p);
         cuerpo.appendChild(editor);
         corregir.textContent = 'Cerrar';
-        mapa.panTo([item.punto.lat, item.punto.lng]);
+        if (item.punto) mapa.panTo([item.punto.lat, item.punto.lng]);
       });
       acciones.appendChild(corregir);
     }
