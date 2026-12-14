@@ -420,15 +420,19 @@
     ordenDelChofer = null;
     try {
       dejarDeEscucharRuta = GanaderaSeguimiento.observar(fecha, function (ruta) {
-        var orden = {}, entregados = {};
+        var orden = {}, entregados = {}, camionetas = {};
         if (ruta) {
           Object.keys(ruta.pedidos).forEach(function (k) { if (ruta.pedidos[k].entregado) entregados[k] = true; });
           var puesto = {};
           ruta.paradas.forEach(function (s, i) { puesto[s.pedidoId] = i; });
           Object.keys(ruta.pedidos).forEach(function (k) { if (puesto[ruta.pedidos[k].id] >= 0) orden[k] = puesto[ruta.pedidos[k].id]; });
+          // Solo cuando algún chofer tomó pedidos con otra camioneta: qué camioneta lleva cada uno.
+          if (Object.keys(ruta.camionetas || {}).length) {
+            Object.keys(ruta.pedidos).forEach(function (k) { camionetas[k] = ruta.camionetas[ruta.pedidos[k].id] || ruta.vehiculoId || ''; });
+          }
         }
-        var antes = JSON.stringify(ordenDelChofer && [ordenDelChofer.orden, ordenDelChofer.entregados]), ahora = JSON.stringify([orden, entregados]);
-        ordenDelChofer = { fecha: fecha, orden: orden, entregados: entregados };
+        var antes = JSON.stringify(ordenDelChofer && [ordenDelChofer.orden, ordenDelChofer.entregados, ordenDelChofer.camionetas]), ahora = JSON.stringify([orden, entregados, camionetas]);
+        ordenDelChofer = { fecha: fecha, orden: orden, entregados: entregados, camionetas: camionetas };
         if (antes !== ahora && estado.datos && estado.datos.fecha === fecha) recalcular();
       });
     } catch (e) { dejarDeEscucharRuta = null; rutaEscuchada = ''; }
@@ -1108,6 +1112,8 @@
     cuerpo.appendChild(crear('p', '', (p.franja ? 'Franja: ' + p.franja : 'Sin franja') + (p.observaciones ? '\n' + p.observaciones : '')));
     var llego = textoLlegada(p);
     if (llego) cuerpo.appendChild(crear('p', 'llegada-camioneta', llego));
+    var lleva = ordenDelChofer && estado.datos && ordenDelChofer.fecha === estado.datos.fecha ? ordenDelChofer.camionetas[GanaderaSeguimiento.llave(p)] : '';
+    if (lleva) cuerpo.appendChild(crear('p', 'llegada-camioneta', 'Lo lleva la camioneta ' + lleva + '.'));
     cuerpo.appendChild(chipsDe(item, function (cajaPago, botonPago) {
       botonPago.addEventListener('click', function () {
         var abierto = cajaPago.querySelector('.menu-tarjeta');

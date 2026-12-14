@@ -158,7 +158,7 @@
       var parada = paradas.filter(function (s) { return s.pedidoId === ids[k]; })[0];
       porLlave[k] = { id: ids[k], entregado: estados[i].val() === 'entregado', enRecorrido: !!parada, destino: parada && parada.destino };
     });
-    return { id: idRuta(fecha), estadoRuta: ruta.estadoRuta, tomadaPor: ruta.tomadaPor, vehiculoId: ruta.vehiculoId || '', pedidos: porLlave, paradas: paradas };
+    return { id: idRuta(fecha), estadoRuta: ruta.estadoRuta, tomadaPor: ruta.tomadaPor, vehiculoId: ruta.vehiculoId || '', camionetas: ruta.camionetas || {}, pedidos: porLlave, paradas: paradas };
   }
 
   // Avisa cada vez que cambia la ruta del día. Devuelve la función para dejar de escuchar.
@@ -214,6 +214,29 @@
     cambios[ruta + '/actualizada'] = Date.now();
     await base().ref().update(cambios);
     return id;
+  }
+
+
+  // Cada pedido lo lleva la camioneta de la ruta, salvo los que otro chofer tomó: ahí se anota su patente
+  // (rutas/<ruta>/camionetas/<pedido>). Lo leen los celulares, el panel, el GPS y el informe, así no hay dos versiones.
+  // Los ya entregados no se pueden tomar. Devuelve {tomados, entregados} con los números de pedido.
+  async function tomarPedidos(fecha, patente, pedidos) {
+    var r = 'rutas/' + idRuta(fecha), ahora = Date.now();
+    var cambios = {}, tomados = [], entregados = [], anteriores = {};
+    var rutaActual = (await base().ref(r).once('value')).val() || {};
+    for (var i = 0; i < pedidos.length; i++) {
+      var id = await prepararFirma(fecha, pedidos[i]);
+      var estado = (await base().ref('pedidos/' + id + '/estado').once('value')).val();
+      if (estado === 'entregado') { entregados.push(id); continue; }
+      anteriores[id] = (rutaActual.camionetas && rutaActual.camionetas[id]) || rutaActual.vehiculoId || '';
+      cambios[r + '/camionetas/' + id] = patente;
+      tomados.push(id);
+    }
+    if (!tomados.length) return { tomados: tomados, entregados: entregados };
+    cambios[r + '/tomas/t' + ahora] = { t: ahora, a: patente, pedidos: tomados, de: anteriores };
+    cambios[r + '/actualizada'] = ahora;
+    await base().ref().update(cambios);
+    return { tomados: tomados, entregados: entregados };
   }
 
   // ---------- Ubicaciones corregidas, compartidas entre la oficina y el celular del chofer ----------
@@ -280,7 +303,7 @@
   }
 
   global.GanaderaSeguimiento = {
-    leerCerca: leerCerca,
+    leerCerca: leerCerca, tomarPedidos: tomarPedidos,
     renombrarPedido: renombrarPedido,
     llave: llave, publicar: publicar, cambiarCamioneta: cambiarCamioneta,
     observar: observar, reordenar: reordenar, prepararFirma: prepararFirma, marcarEntregado: marcarEntregado,

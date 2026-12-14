@@ -78,6 +78,28 @@
   function estaEntregado(p) { var r = enRuta(p); return p.entregado || !!(r && r.entregado); }
   function recorridoIniciado() { return !!ruta && rutaDe === datos.fecha && datos.fecha === hoyISO() && ruta.estadoRuta === 'en_curso'; }
 
+  // Quién lleva cada pedido: la camioneta de la ruta, salvo que otro chofer lo haya tomado (ruta.camionetas).
+  function camionetaDe(p) {
+    var r = enRuta(p);
+    return (r && ruta.camionetas && ruta.camionetas[r.id]) || (ruta && rutaDe === datos.fecha && ruta.vehiculoId) || '';
+  }
+  // Con el recorrido en marcha, "mi camioneta" es la de la ruta si este celular la inició, o la que eligió este chofer.
+  function miCamioneta() {
+    if (!recorridoIniciado()) return '';
+    if (ruta.tomadaPor === window.driverDeviceId && ruta.vehiculoId) return ruta.vehiculoId;
+    return camionetaElegida();
+  }
+  function esMio(p) {
+    var yo = miCamioneta();
+    if (!yo) return true;
+    var otra = camionetaDe(p);
+    return !otra || otra === yo;
+  }
+  function deOtraCamioneta() {
+    if (!miCamioneta()) return [];
+    return enSuOrden(datos.pedidos.filter(function (p) { return !esMio(p) && !estaEntregado(p); }));
+  }
+
   // Primero lo pendiente, como lo dejó el chofer; lo que él no movió queda en el orden de la planilla.
   function enSuOrden(pedidos) {
     var suyo = ordenes()[datos.fecha] || [];
@@ -95,7 +117,7 @@
   }
 
   function visiblesElegidos() {
-    return enSuOrden(datos.pedidos.filter(function (p) { return local === 'Todos' || localesDe(p).indexOf(local) !== -1; }));
+    return enSuOrden(datos.pedidos.filter(function (p) { return esMio(p) && (local === 'Todos' || localesDe(p).indexOf(local) !== -1); }));
   }
 
   // Guarda el orden de las tarjetas que están a la vista sin tocar las que oculta el filtro.
@@ -311,6 +333,82 @@
     return texto.charAt(0).toUpperCase() + texto.slice(1);
   }
 
+  // Elegir la camioneta (cuando otro celular ya empezó la ruta) y tomar los pedidos que va a repartir este chofer.
+  function dibujarCamioneta() {
+    var caja = $('po-camioneta');
+    if (!caja) {
+      caja = crear('div', 'po-camioneta');
+      caja.id = 'po-camioneta';
+      $('po-lista').parentNode.insertBefore(caja, $('po-lista'));
+    }
+    caja.textContent = '';
+    caja.hidden = !(datos && datos.fecha === hoyISO() && recorridoIniciado());
+    if (caja.hidden) return;
+    if (ruta.tomadaPor === window.driverDeviceId) {
+      caja.appendChild(crear('p', 'po-cam-titulo', 'Tu camioneta: ' + (ruta.vehiculoId || 'sin elegir')));
+      return;
+    }
+    var elegida = camionetaElegida();
+    caja.appendChild(crear('p', 'po-cam-titulo', elegida ? 'Tu camioneta: ' + elegida : '¿En qué camioneta vas? Elegila para tomar los pedidos que vas a repartir.'));
+    var fila = crear('div', 'po-cam-fila');
+    CAMIONETAS.forEach(function (patente) {
+      var b = crear('button', 'po-chip' + (patente === elegida ? ' activo' : ''), patente);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(patente === elegida));
+      b.addEventListener('click', function () { elegirCamioneta(patente); dibujar(); mapaDelReparto(); });
+      fila.appendChild(b);
+    });
+    caja.appendChild(fila);
+  }
+
+  // Un toque pide confirmar y el segundo toma el pedido: se le saca a la otra camioneta en todos los celulares y en el panel.
+  function tomar(pedidos, boton, texto) {
+    var yo = miCamioneta();
+    if (!yo || !pedidos.length) return;
+    if (!boton.dataset.confirmar) {
+      boton.dataset.confirmar = '1';
+      boton.textContent = 'Tocá otra vez para confirmar';
+      setTimeout(function () { if (boton.isConnected && !boton.disabled) { delete boton.dataset.confirmar; boton.textContent = texto; } }, 4000);
+      return;
+    }
+    boton.disabled = true;
+    boton.textContent = 'Tomando…';
+    GanaderaSeguimiento.tomarPedidos(datos.fecha, yo, pedidos).then(function (r) {
+      aviso(r.entregados.length ? r.entregados.length + (r.entregados.length === 1 ? ' pedido ya estaba entregado y no se tomó.' : ' pedidos ya estaban entregados y no se tomaron.') : '');
+    }).catch(function () {
+      boton.disabled = false;
+      delete boton.dataset.confirmar;
+      boton.textContent = texto;
+      aviso('No se pudo tomar. Revisá la señal e intentá de nuevo.');
+    });
+  }
+
+  function seccionDeOtraCamioneta(lista) {
+    var otros = deOtraCamioneta();
+    if (!otros.length) return;
+    var seccion = crear('section', 'po-ajenos');
+    seccion.appendChild(crear('h3', '', 'De otra camioneta (' + otros.length + ')'));
+    seccion.appendChild(crear('p', 'po-ajenos-ayuda', 'Tomá los que vas a repartir vos: se le sacan a la otra camioneta.'));
+    var todos = crear('button', 'po-tomar po-tomar-todos', 'Tomar los ' + otros.length);
+    todos.type = 'button';
+    todos.addEventListener('click', function () { tomar(otros, todos, 'Tomar los ' + otros.length); });
+    seccion.appendChild(todos);
+    otros.forEach(function (p) {
+      var fila = crear('div', 'po-ajeno');
+      var texto = crear('div', 'po-ajeno-texto');
+      texto.appendChild(crear('strong', '', p.cliente || 'Sin nombre'));
+      texto.appendChild(crear('span', '', (p.direccion || 'Falta la dirección').replace(/\s+/g, ' ')));
+      texto.appendChild(crear('small', '', [camionetaDe(p) ? 'Lo lleva ' + camionetaDe(p) : '', p.franja].filter(Boolean).join(' · ')));
+      fila.appendChild(texto);
+      var b = crear('button', 'po-tomar', 'Tomar');
+      b.type = 'button';
+      b.addEventListener('click', function () { tomar([p], b, 'Tomar'); });
+      fila.appendChild(b);
+      seccion.appendChild(fila);
+    });
+    lista.appendChild(seccion);
+  }
+
   function dibujar() {
     var lista = $('po-lista');
     var filtros = $('po-filtros');
@@ -352,7 +450,9 @@
       envolver(card, p, hecho ? 0 : ++numero, pendientes);
       lista.appendChild(card);
     });
-    if (!visibles.length) lista.appendChild(crear('p', 'po-vacio', elegido === 'Todos' ? 'No hay pedidos cargados para este día.' : 'No hay pedidos para retirar en ' + elegido + ' este día.'));
+    if (!visibles.length) lista.appendChild(crear('p', 'po-vacio', elegido === 'Todos' && !deOtraCamioneta().length ? 'No hay pedidos cargados para este día.' : (elegido === 'Todos' ? 'No tenés pedidos todavía.' : 'No hay pedidos para retirar en ' + elegido + ' este día.')));
+    seccionDeOtraCamioneta(lista);
+    dibujarCamioneta();
 
     if (datos.sinFecha) {
       $('po-sin-fecha').textContent = datos.sinFecha === 1
@@ -497,7 +597,7 @@
     panelRuta.empezar.textContent = !hoy ? 'Se empieza el mismo día' : iniciado ? 'En curso en otro celular' : 'Empezar recorrido';
 
     var proxima = null;
-    if (mio) {
+    if (mio || (iniciado && miCamioneta())) {
       visiblesElegidos().some(function (p) {
         var r = enRuta(p);
         if (r && !estaEntregado(p) && r.destino) proxima = r.destino;
