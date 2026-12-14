@@ -874,6 +874,131 @@
     return form;
   }
 
+  // Un solo lugar para la dirección: el texto de la planilla y dónde cae en el mapa.
+  function formularioDireccion(item, alCerrar) {
+    var p = item.pedido;
+    var elegido = null; // null: sin cambio de ubicación · {lat, lng}: la elegida · 'auto': volver a la automática
+    var form = crear('form', 'form-edicion');
+    form.appendChild(crear('b', 'form-titulo', 'Cambiar dirección'));
+    var cDir = campoForm('Dirección (calle y altura)', p.direccion);
+    var cLoc = campoForm('Localidad o barrio', p.localidad);
+    form.appendChild(cDir.caja);
+    form.appendChild(cLoc.caja);
+    var sugerida = function () { return cLoc.input.value.trim() || localidadDe(p, calleYAltura(cDir.input.value).resto); };
+
+    var barraUbic = crear('div', 'barra-form');
+    var buscar = crear('button', 'mini', 'Buscar opciones');
+    buscar.type = 'button';
+    var marcar = crear('button', 'mini', 'Marcar en el mapa');
+    marcar.type = 'button';
+    barraUbic.appendChild(buscar);
+    barraUbic.appendChild(marcar);
+    var auto = null;
+    if (item.punto) {
+      auto = crear('button', 'mini', 'Ubicación automática');
+      auto.type = 'button';
+      barraUbic.appendChild(auto);
+    }
+    form.appendChild(barraUbic);
+    var lista = crear('div', 'opciones');
+    form.appendChild(lista);
+    var estadoUbic = crear('p', 'nota-form', item.punto || !p.direccion ? '' : 'No encontré esta dirección en el mapa. Probá buscar opciones o marcala en el mapa.');
+    form.appendChild(estadoUbic);
+
+    function elegir(valor, texto) {
+      elegido = valor;
+      estadoUbic.textContent = texto;
+      vistaPrevia(valor && valor !== 'auto' ? valor : null);
+    }
+    buscar.addEventListener('click', function () {
+      var calle = calleYAltura(cDir.input.value.trim()).calle;
+      if (!calle) { estadoUbic.textContent = 'Escribí la calle y la altura para buscar.'; return; }
+      buscar.disabled = true;
+      buscar.textContent = 'Buscando…';
+      lista.textContent = '';
+      buscarOpciones(calle, sugerida()).then(function (opciones) {
+        buscar.disabled = false;
+        buscar.textContent = 'Buscar opciones';
+        if (!opciones.length) { lista.appendChild(crear('p', 'nota-form', 'No encontré esa dirección. Probá con otro barrio o marcala en el mapa.')); return; }
+        opciones.forEach(function (o) {
+          var b = crear('button', 'opcion' + (o.enLugar ? '' : ' dudosa'), o.texto);
+          b.type = 'button';
+          b.addEventListener('mouseenter', function () { vistaPrevia(o); });
+          b.addEventListener('focus', function () { vistaPrevia(o); });
+          b.addEventListener('click', function () { elegir({ lat: o.lat, lng: o.lng }, 'Ubicación elegida: ' + o.texto + '. Se aplica al guardar.'); });
+          lista.appendChild(b);
+        });
+        lista.appendChild(crear('p', 'nota-form', 'Pasá el cursor por una opción para verla en el mapa y tocala para elegirla.'));
+      }).catch(function () { buscar.disabled = false; buscar.textContent = 'Buscar opciones'; lista.appendChild(crear('p', 'nota-form', 'Sin conexión.')); });
+    });
+    marcar.addEventListener('click', function () {
+      if (!mapa) return;
+      mapa.off('click');
+      marcar.textContent = 'Ahora tocá el mapa';
+      $('mapa').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      mapa.once('click', function (e) {
+        marcar.textContent = 'Marcar en el mapa';
+        elegir({ lat: e.latlng.lat, lng: e.latlng.lng }, 'Ubicación marcada en el mapa. Se aplica al guardar.');
+      });
+    });
+    if (auto) auto.addEventListener('click', function () { elegir('auto', 'Al guardar se vuelve a buscar la ubicación automática.'); });
+
+    var msg = crear('p', 'msg-form');
+    var barra = crear('div', 'barra-form');
+    var botonGuardar = crear('button', 'principal mini', 'Guardar');
+    botonGuardar.type = 'submit';
+    var cancelar = crear('button', 'mini', 'Cancelar');
+    cancelar.type = 'button';
+    form.cerrar = function () {
+      vistaPrevia(null);
+      if (mapa) mapa.off('click');
+      cerrarFormulario(form);
+      alCerrar();
+    };
+    cancelar.addEventListener('click', form.cerrar);
+    barra.appendChild(botonGuardar);
+    barra.appendChild(cancelar);
+    form.appendChild(msg);
+    form.appendChild(barra);
+    form.appendChild(crear('p', 'nota-form', 'La dirección se guarda en la planilla.'));
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var dir = cDir.input.value.trim();
+      var loc = cLoc.input.value.trim();
+      var cambios = {};
+      if (dir !== String(p.direccion || '').trim()) cambios.direccion = dir;
+      if (loc !== String(p.localidad || '').trim()) cambios.localidad = loc;
+      if (!Object.keys(cambios).length && !elegido) { msg.textContent = 'No cambiaste nada.'; return; }
+      if ('direccion' in cambios && !dir) { msg.textContent = 'La dirección no puede quedar vacía.'; return; }
+      botonGuardar.disabled = true;
+      cancelar.disabled = true;
+      botonGuardar.textContent = 'Guardando…';
+      msg.textContent = '';
+      try {
+        if (Object.keys(cambios).length) await guardarEnPlanilla(p, cambios);
+        var nuevo = Object.assign({}, p, { direccion: dir, localidad: loc });
+        if (elegido === 'auto') {
+          delete ubicaciones[claveUbicacion(nuevo)];
+          guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
+          compartirUbicacion(nuevo, null, 'quitar');
+        } else if (elegido) {
+          ubicaciones[claveUbicacion(nuevo)] = { lat: elegido.lat, lng: elegido.lng };
+          guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
+          compartirUbicacion(nuevo, { lat: elegido.lat, lng: elegido.lng }, 'guardar');
+        }
+        form.cerrar();
+        cargar();
+      } catch (err) {
+        msg.textContent = err && err.message && !/fetch|network/i.test(err.message) ? err.message : 'Sin conexión. Probá de nuevo.';
+        botonGuardar.disabled = false;
+        cancelar.disabled = false;
+        botonGuardar.textContent = 'Guardar';
+      }
+    });
+    setTimeout(function () { cDir.input.focus(); }, 0);
+    return form;
+  }
+
   function tarjetaOficina(cuerpo, item) {
     var p = item.pedido;
     var lugar = p.localidad || (/^zona/i.test(p.zona) ? '' : p.zona);
@@ -909,25 +1034,10 @@
     dir.appendChild(document.createTextNode(p.direccion || 'Sin dirección · tocá para cargarla'));
     dir.appendChild(crear('span', 'chev', ' ▾'));
     var formDir = null;
-    var cajaUbic = null;
     function abrirDireccion() {
-      if (formDir && formDir.isConnected) return;
-      formDir = formularioEdicion(p, 'Cambiar dirección', [
-        { clave: 'direccion', etiqueta: 'Dirección (calle y altura)', valor: p.direccion },
-        { clave: 'localidad', etiqueta: 'Localidad o barrio', valor: p.localidad }
-      ], function () {});
+      if (formDir && formDir.isConnected) { formDir.cerrar(); return; }
+      formDir = formularioDireccion(item, function () {});
       cuerpo.insertBefore(formDir, dirFila.nextSibling);
-    }
-    function abrirUbicacion() {
-      if (cajaUbic && cajaUbic.isConnected) { cajaUbic.remove(); vistaPrevia(null); return; }
-      cajaUbic = crear('div', 'caja-ubic');
-      cajaUbic.appendChild(editorUbicacion(p));
-      var cerrar = crear('button', 'mini', 'Cerrar');
-      cerrar.type = 'button';
-      cerrar.addEventListener('click', function () { cajaUbic.remove(); vistaPrevia(null); });
-      cajaUbic.appendChild(cerrar);
-      cuerpo.insertBefore(cajaUbic, dirFila.nextSibling);
-      if (item.punto && mapa) mapa.panTo([item.punto.lat, item.punto.lng]);
     }
     dir.addEventListener('click', function () {
       var abierto = dirCaja.querySelector('.menu-tarjeta');
@@ -940,19 +1050,10 @@
     dirCaja.appendChild(dir);
     var dirFila = crear('div', 'dir-fila');
     dirFila.appendChild(dirCaja);
-    if (!p.entregado && p.direccion) {
-      var pin = crear('button', 'pin-ubic');
-      pin.type = 'button';
-      pin.setAttribute('aria-label', item.punto ? 'Corregir la ubicación en el mapa' : 'Ubicar en el mapa');
-      pin.title = item.punto ? 'Corregir la ubicación en el mapa' : 'Ubicar en el mapa';
-      pin.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>';
-      pin.addEventListener('click', abrirUbicacion);
-      dirFila.appendChild(pin);
-    }
     cuerpo.appendChild(dirFila);
 
     cuerpo.appendChild(crear('p', '', (p.franja ? 'Franja: ' + p.franja : 'Sin franja') + (p.observaciones ? '\n' + p.observaciones : '')));
-    cuerpo.appendChild(chipsDe(item, !p.entregado && p.direccion && !item.punto ? abrirUbicacion : null));
+    cuerpo.appendChild(chipsDe(item));
 
     // Pedido: se mira y, al lado, se edita.
     var pedidoCaja = crear('div', 'pedido-caja');
@@ -999,7 +1100,7 @@
     cuerpo.appendChild(pedidoCaja);
   }
 
-  function chipsDe(item, alUbicar) {
+  function chipsDe(item) {
     var p = item.pedido;
     var chips = crear('div', 'chips');
     function chip(texto, clase) { chips.appendChild(crear('span', 'chip ' + (clase || ''), texto)); }
@@ -1012,14 +1113,7 @@
     if (pago === 'efectivo') chip('Cobrar ' + (importe(p.importe) ? pesos(importe(p.importe)) : 'en efectivo'));
     else if (pago === 'falta') chip('Falta el pago', 'mal');
     else chip(pago === 'ctacte' ? 'Cta. cte.' : 'Pagó');
-    if (!p.entregado && p.direccion && !item.punto) {
-      if (alUbicar) {
-        var b = crear('button', 'chip mal chip-boton', 'No encontré la dirección · ubicar');
-        b.type = 'button';
-        b.addEventListener('click', alUbicar);
-        chips.appendChild(b);
-      } else chip('No encontré la dirección', 'mal');
-    }
+    if (!p.entregado && p.direccion && !item.punto) chip('No encontré la dirección', 'mal');
     if (p.facturaA) chip('Factura A');
     if (p.categoria) chip('Cliente ' + p.categoria);
     if (p.clienteNuevo) chip('Cliente nuevo');
