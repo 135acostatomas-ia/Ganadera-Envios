@@ -916,17 +916,17 @@
         { clave: 'direccion', etiqueta: 'Dirección (calle y altura)', valor: p.direccion },
         { clave: 'localidad', etiqueta: 'Localidad o barrio', valor: p.localidad }
       ], function () {});
-      cuerpo.insertBefore(formDir, dirCaja.nextSibling);
+      cuerpo.insertBefore(formDir, dirFila.nextSibling);
     }
     function abrirUbicacion() {
-      if (cajaUbic && cajaUbic.isConnected) return;
+      if (cajaUbic && cajaUbic.isConnected) { cajaUbic.remove(); vistaPrevia(null); return; }
       cajaUbic = crear('div', 'caja-ubic');
       cajaUbic.appendChild(editorUbicacion(p));
       var cerrar = crear('button', 'mini', 'Cerrar');
       cerrar.type = 'button';
       cerrar.addEventListener('click', function () { cajaUbic.remove(); vistaPrevia(null); });
       cajaUbic.appendChild(cerrar);
-      cuerpo.insertBefore(cajaUbic, dirCaja.nextSibling);
+      cuerpo.insertBefore(cajaUbic, dirFila.nextSibling);
       if (item.punto && mapa) mapa.panTo([item.punto.lat, item.punto.lng]);
     }
     dir.addEventListener('click', function () {
@@ -934,15 +934,25 @@
       cerrarMenus();
       if (abierto) return;
       var ops = [{ texto: 'Cambiar dirección', accion: abrirDireccion }];
-      if (!p.entregado && p.direccion) ops.push({ texto: item.punto ? 'Ubicar en el mapa' : 'Ubicar a mano', accion: abrirUbicacion });
       if (p.direccion) ops.push({ texto: 'Copiar dirección', accion: function () { copiarConAviso(p.direccion, '✓ Dirección copiada', cuerpo); } });
       menuDe(dirCaja, ops, false);
     });
     dirCaja.appendChild(dir);
-    cuerpo.appendChild(dirCaja);
+    var dirFila = crear('div', 'dir-fila');
+    dirFila.appendChild(dirCaja);
+    if (!p.entregado && p.direccion) {
+      var pin = crear('button', 'pin-ubic');
+      pin.type = 'button';
+      pin.setAttribute('aria-label', item.punto ? 'Corregir la ubicación en el mapa' : 'Ubicar en el mapa');
+      pin.title = item.punto ? 'Corregir la ubicación en el mapa' : 'Ubicar en el mapa';
+      pin.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>';
+      pin.addEventListener('click', abrirUbicacion);
+      dirFila.appendChild(pin);
+    }
+    cuerpo.appendChild(dirFila);
 
     cuerpo.appendChild(crear('p', '', (p.franja ? 'Franja: ' + p.franja : 'Sin franja') + (p.observaciones ? '\n' + p.observaciones : '')));
-    cuerpo.appendChild(chipsDe(item));
+    cuerpo.appendChild(chipsDe(item, !p.entregado && p.direccion && !item.punto ? abrirUbicacion : null));
 
     // Pedido: se mira y, al lado, se edita.
     var pedidoCaja = crear('div', 'pedido-caja');
@@ -989,7 +999,7 @@
     cuerpo.appendChild(pedidoCaja);
   }
 
-  function chipsDe(item) {
+  function chipsDe(item, alUbicar) {
     var p = item.pedido;
     var chips = crear('div', 'chips');
     function chip(texto, clase) { chips.appendChild(crear('span', 'chip ' + (clase || ''), texto)); }
@@ -1002,7 +1012,14 @@
     if (pago === 'efectivo') chip('Cobrar ' + (importe(p.importe) ? pesos(importe(p.importe)) : 'en efectivo'));
     else if (pago === 'falta') chip('Falta el pago', 'mal');
     else chip(pago === 'ctacte' ? 'Cta. cte.' : 'Pagó');
-    if (!p.entregado && p.direccion && !item.punto) chip('No encontré la dirección', 'mal');
+    if (!p.entregado && p.direccion && !item.punto) {
+      if (alUbicar) {
+        var b = crear('button', 'chip mal chip-boton', 'No encontré la dirección · ubicar');
+        b.type = 'button';
+        b.addEventListener('click', alUbicar);
+        chips.appendChild(b);
+      } else chip('No encontré la dirección', 'mal');
+    }
     if (p.facturaA) chip('Factura A');
     if (p.categoria) chip('Cliente ' + p.categoria);
     if (p.clienteNuevo) chip('Cliente nuevo');
