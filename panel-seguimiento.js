@@ -152,11 +152,14 @@
     if (!ruta) return null;
     var paradas = lista(ruta.pedidos).sort(function (a, b) { return (a.orden || 0) - (b.orden || 0); });
     var ids = ruta.ids || {}, claves = Object.keys(ids);
-    var estados = await Promise.all(claves.map(function (k) { return base().ref('pedidos/' + ids[k] + '/estado').once('value'); }));
+    var estados = await Promise.all(claves.map(function (k) { return base().ref('pedidos/' + ids[k]).once('value'); }));
     var porLlave = {};
     claves.forEach(function (k, i) {
       var parada = paradas.filter(function (s) { return s.pedidoId === ids[k]; })[0];
-      porLlave[k] = { id: ids[k], entregado: estados[i].val() === 'entregado', enRecorrido: !!parada, destino: parada && parada.destino };
+      var ped = estados[i].val() || {};
+      porLlave[k] = { id: ids[k], entregado: ped.estado === 'entregado', horaEntrega: (ped.entrega && ped.entrega.hora) || 0,
+        problema: ped.problema && ped.problema.motivo ? { motivo: ped.problema.motivo, hora: Number(ped.problema.hora) || 0 } : null,
+        enRecorrido: !!parada, destino: parada && parada.destino };
     });
     return { id: idRuta(fecha), estadoRuta: ruta.estadoRuta, tomadaPor: ruta.tomadaPor, vehiculoId: ruta.vehiculoId || '', camionetas: ruta.camionetas || {}, pedidos: porLlave, paradas: paradas };
   }
@@ -207,6 +210,18 @@
     if (!(guardado && guardado.estado === 'entregado')) throw new Error('La entrega no se guardó');
     await base().ref('rutas/' + idRuta(fecha) + '/actualizada').set(ahora);
     return { id: id, confirmado: !!resultado.committed };
+  }
+
+  // Desde el panel: el pedido no se pudo entregar (motivo elegido de una lista) o vuelve a estar en camino (motivo vacío).
+  // Queda en pedidos/<ENV>/problema y se avisa a quien escucha la ruta.
+  async function marcarProblema(fecha, pedido, motivo) {
+    var id = await prepararFirma(fecha, pedido), ahora = Date.now(), cambios = {};
+    cambios['pedidos/' + id + '/problema'] = motivo ? { motivo: String(motivo).slice(0, 60), hora: ahora, por: 'panel' } : null;
+    cambios['rutas/' + idRuta(fecha) + '/actualizada'] = ahora;
+    await base().ref().update(cambios);
+    var guardado = (await base().ref('pedidos/' + id + '/problema/motivo').once('value')).val();
+    if ((guardado || '') !== (motivo || '')) throw new Error('No se pudo guardar');
+    return id;
   }
 
   async function prepararFirma(fecha, pedido) {
@@ -309,7 +324,7 @@
   }
 
   global.GanaderaSeguimiento = {
-    leerCerca: leerCerca, tomarPedidos: tomarPedidos,
+    leerCerca: leerCerca, tomarPedidos: tomarPedidos, marcarProblema: marcarProblema,
     renombrarPedido: renombrarPedido,
     llave: llave, publicar: publicar, cambiarCamioneta: cambiarCamioneta,
     observar: observar, reordenar: reordenar, prepararFirma: prepararFirma, marcarEntregado: marcarEntregado,

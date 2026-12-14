@@ -420,19 +420,22 @@
     ordenDelChofer = null;
     try {
       dejarDeEscucharRuta = GanaderaSeguimiento.observar(fecha, function (ruta) {
-        var orden = {}, entregados = {}, camionetas = {};
+        var orden = {}, entregados = {}, camionetas = {}, horas = {}, problemas = {}, enCurso = false;
         if (ruta) {
+          enCurso = ruta.estadoRuta === 'en_curso';
+          Object.keys(ruta.pedidos).forEach(function (k) {
+            if (ruta.pedidos[k].horaEntrega) horas[k] = ruta.pedidos[k].horaEntrega;
+            if (ruta.pedidos[k].problema) problemas[k] = ruta.pedidos[k].problema;
+          });
           Object.keys(ruta.pedidos).forEach(function (k) { if (ruta.pedidos[k].entregado) entregados[k] = true; });
           var puesto = {};
           ruta.paradas.forEach(function (s, i) { puesto[s.pedidoId] = i; });
           Object.keys(ruta.pedidos).forEach(function (k) { if (puesto[ruta.pedidos[k].id] >= 0) orden[k] = puesto[ruta.pedidos[k].id]; });
-          // Solo cuando algún chofer tomó pedidos con otra camioneta: qué camioneta lleva cada uno.
-          if (Object.keys(ruta.camionetas || {}).length) {
-            Object.keys(ruta.pedidos).forEach(function (k) { camionetas[k] = ruta.camionetas[ruta.pedidos[k].id] || ruta.vehiculoId || ''; });
-          }
+          // Qué camioneta lleva cada pedido: la de la ruta, salvo los que otro chofer tomó.
+          Object.keys(ruta.pedidos).forEach(function (k) { camionetas[k] = (ruta.camionetas || {})[ruta.pedidos[k].id] || ruta.vehiculoId || ''; });
         }
-        var antes = JSON.stringify(ordenDelChofer && [ordenDelChofer.orden, ordenDelChofer.entregados, ordenDelChofer.camionetas]), ahora = JSON.stringify([orden, entregados, camionetas]);
-        ordenDelChofer = { fecha: fecha, orden: orden, entregados: entregados, camionetas: camionetas };
+        var antes = JSON.stringify(ordenDelChofer && [ordenDelChofer.orden, ordenDelChofer.entregados, ordenDelChofer.camionetas, ordenDelChofer.horas, ordenDelChofer.problemas, ordenDelChofer.enCurso]), ahora = JSON.stringify([orden, entregados, camionetas, horas, problemas, enCurso]);
+        ordenDelChofer = { fecha: fecha, orden: orden, entregados: entregados, camionetas: camionetas, horas: horas, problemas: problemas, enCurso: enCurso };
         if (antes !== ahora && estado.datos && estado.datos.fecha === fecha) recalcular();
       });
     } catch (e) { dejarDeEscucharRuta = null; rutaEscuchada = ''; }
@@ -455,6 +458,27 @@
   setInterval(actualizarLlegadas, 60000);
 
   // "Camioneta en la puerta 10:12 a 10:19 (más cerca: 35 m)" o "pasó a 180 m a las 10:12".
+  function horaCorta(t) {
+    return new Date(t).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Argentina/Buenos_Aires' });
+  }
+
+  var MOTIVOS_PROBLEMA = ['No estaba el cliente', 'Dirección mal', 'Reprogramar para otro día', 'Rechazó el pedido', 'Faltó mercadería'];
+
+  // Estado que se ve arriba a la derecha de la tarjeta: Pendiente, En camino, Cerca, Entregado o Problema.
+  function estadoDe(p) {
+    var datos = estado.datos;
+    if (!datos) return null;
+    var k = GanaderaSeguimiento.llave(p);
+    var o = ordenDelChofer && ordenDelChofer.fecha === datos.fecha ? ordenDelChofer : null;
+    if (p.entregado) { var h = o && o.horas[k]; return { clase: 'ent', texto: 'Entregado' + (h ? ' · ' + horaCorta(h) : '') }; }
+    if (o && o.problemas[k]) return { clase: 'pro', texto: 'Problema' };
+    var puntos = llegadas.fecha === datos.fecha ? (llegadas.porLlave[k] || []).filter(function (x) { return x.m <= 100; }) : [];
+    if (puntos.length) return { clase: 'cer', texto: 'Cerca · ' + horaCorta(puntos[0].t) };
+    if (datos.fecha < fechaISO(0)) return null;
+    if (o && o.enCurso) return { clase: 'cam', texto: 'En camino' };
+    return { clase: 'pen', texto: 'Pendiente' };
+  }
+
   function textoLlegada(pedido) {
     if (llegadas.fecha !== (estado.datos && estado.datos.fecha)) return '';
     var puntos = llegadas.porLlave[GanaderaSeguimiento.llave(pedido)];
@@ -814,6 +838,7 @@
     var m = crear('div', 'menu-tarjeta' + (derecha ? ' derecha' : ''));
     m.setAttribute('role', 'menu');
     opciones.forEach(function (o) {
+      if (o.titulo) { m.appendChild(crear('div', 'menu-tit', o.titulo)); return; }
       var b = o.url ? enlace('menu-op', o.texto, o.url) : crear('button', 'menu-op', o.texto);
       if (!o.url) b.type = 'button';
       b.addEventListener('click', function () { m.remove(); if (o.accion) o.accion(); });
@@ -1063,7 +1088,17 @@
     // Nombre y menú de tres puntitos (lo que se usa poco).
     var cab = crear('div', 'tarjeta-cab');
     cab.appendChild(crear('b', '', (p.cliente || 'Sin nombre') + (lugar ? ' · ' + lugar : '')));
+    var est = estadoDe(p);
+    if (est) { var pildora = crear('span', 'est est-' + est.clase); pildora.appendChild(crear('i')); pildora.appendChild(document.createTextNode(est.texto)); cab.appendChild(pildora); }
     var masCaja = crear('div', 'menu-caja');
+    async function cambiarProblema(motivo) {
+      try {
+        await GanaderaSeguimiento.marcarProblema(estado.datos.fecha, p, motivo);
+        avisoTemporal(cuerpo, motivo ? '✓ Marcado: ' + motivo : '✓ Vuelve a estar en camino');
+      } catch (err) {
+        avisoTemporal(cuerpo, 'No se pudo guardar. Probá de nuevo.');
+      }
+    }
     var mas = crear('button', 'mas', '⋯');
     mas.type = 'button';
     mas.setAttribute('aria-label', 'Más opciones');
@@ -1073,10 +1108,12 @@
       cerrarMenus();
       if (abierto) return;
       var ops = [];
-      if (p.telefono) ops.push({ texto: 'Copiar WhatsApp', accion: function () { copiarConAviso('+549' + p.telefono, '✓ Número copiado', cuerpo); } });
-      if (!p.entregado && item.nodo != null && fechaElegida() >= fechaISO(0)) ops.push({ texto: 'Copiar seguimiento', accion: function () { seguimientoDesdeMenu(p, cuerpo); } });
       var base = estado.datos && estado.datos.planilla;
       if (base) ops.push({ texto: 'Ver fila en la planilla', url: base + '&range=A' + Number(p.fila) });
+      if (!p.entregado) {
+        ops.push({ titulo: 'MARCAR PROBLEMA' });
+        MOTIVOS_PROBLEMA.forEach(function (m) { ops.push({ texto: m, accion: function () { cambiarProblema(m); } }); });
+      }
       menuDe(masCaja, ops, true);
     });
     masCaja.appendChild(mas);
@@ -1109,12 +1146,43 @@
     dirFila.appendChild(dirCaja);
     cuerpo.appendChild(dirFila);
 
+    // Teléfono: un toque copia el número (en la computadora no se abre WhatsApp); al lado, el seguimiento a la vista.
+    var puedeSeguimiento = !p.entregado && item.nodo != null && fechaElegida() >= fechaISO(0);
+    if (p.telefono || puedeSeguimiento) {
+      var telFila = crear('div', 'tel-fila');
+      if (p.telefono) {
+        var tel = crear('button', 'dir-tocable', p.telefono);
+        tel.type = 'button';
+        tel.title = 'Copiar número de WhatsApp';
+        tel.addEventListener('click', function () { copiar('+549' + p.telefono, tel, '✓ Número copiado', cuerpo); });
+        telFila.appendChild(tel);
+      }
+      if (puedeSeguimiento) {
+        var seg = crear('button', 'mini', 'Copiar seguimiento');
+        seg.type = 'button';
+        seg.addEventListener('click', function () { compartir(p, seg, cuerpo); });
+        telFila.appendChild(seg);
+      }
+      cuerpo.appendChild(telFila);
+    }
+
     cuerpo.appendChild(crear('p', '', (p.franja ? 'Franja: ' + p.franja : 'Sin franja') + (p.observaciones ? '\n' + p.observaciones : '')));
     var llego = textoLlegada(p);
     if (llego) cuerpo.appendChild(crear('p', 'llegada-camioneta', llego));
-    var lleva = ordenDelChofer && estado.datos && ordenDelChofer.fecha === estado.datos.fecha ? ordenDelChofer.camionetas[GanaderaSeguimiento.llave(p)] : '';
-    if (lleva) cuerpo.appendChild(crear('p', 'llegada-camioneta', 'Lo lleva la camioneta ' + lleva + '.'));
-    cuerpo.appendChild(chipsDe(item, function (cajaPago, botonPago) {
+    var datosRuta = ordenDelChofer && estado.datos && ordenDelChofer.fecha === estado.datos.fecha ? ordenDelChofer : null;
+    var lleva = datosRuta ? datosRuta.camionetas[GanaderaSeguimiento.llave(p)] : '';
+    var problema = datosRuta && !p.entregado ? datosRuta.problemas[GanaderaSeguimiento.llave(p)] : null;
+    if (problema) {
+      var cajaProblema = crear('div', 'problema-caja');
+      cajaProblema.appendChild(crear('b', '', problema.motivo + (problema.hora ? ' · ' + horaCorta(problema.hora) : '')));
+      cajaProblema.appendChild(crear('span', '', 'Sigue en la ruta.'));
+      var volver = crear('button', 'mini', 'Volver a ponerlo en camino');
+      volver.type = 'button';
+      volver.addEventListener('click', function () { volver.disabled = true; cambiarProblema('').then(function () { volver.disabled = false; }); });
+      cajaProblema.appendChild(volver);
+      cuerpo.appendChild(cajaProblema);
+    }
+    var chipsOficina = chipsDe(item, function (cajaPago, botonPago) {
       botonPago.addEventListener('click', function () {
         var abierto = cajaPago.querySelector('.menu-tarjeta');
         cerrarMenus();
@@ -1150,7 +1218,12 @@
           avisoTemporal(cuerpo, err && err.message && !/fetch|network/i.test(err.message) ? err.message : 'Sin conexión. Probá de nuevo.');
         }
       }
-    }));
+    }, true);
+    if (lleva) {
+      var chipCamioneta = crear('span', 'chip chip-cam', lleva);
+      chipsOficina.insertBefore(chipCamioneta, chipsOficina.firstChild);
+    }
+    cuerpo.appendChild(chipsOficina);
 
     // Pedido: se mira y, al lado, se edita.
     var pedidoCaja = crear('div', 'pedido-caja');
@@ -1197,11 +1270,11 @@
     cuerpo.appendChild(pedidoCaja);
   }
 
-  function chipsDe(item, alPago) {
+  function chipsDe(item, alPago, sinEstado) {
     var p = item.pedido;
     var chips = crear('div', 'chips');
     function chip(texto, clase) { chips.appendChild(crear('span', 'chip ' + (clase || ''), texto)); }
-    if (p.entregado) chip('Entregado', 'ok');
+    if (p.entregado) { if (!sinEstado) chip('Entregado', 'ok'); }
     else if (item.tarde) chip('Llega tarde', 'mal');
     else if (item.nodo != null && item.franja.hasta != null) chip('A tiempo', 'ok');
     chip(item.salida.length ? 'Sale de ' + item.salida.map(function (s) { return RETIROS[s].nombre; }).join(' y ') : (p.saleDe ? 'No entiendo "Sale de": ' + p.saleDe : 'Falta de dónde sale'), item.sinSalida ? 'mal' : '');
