@@ -86,6 +86,30 @@
   button.mini.copiado,button.mini.copiado:hover{background:#1a7a41;border-color:#1a7a41;color:#fff}
   .nota-copia{margin-top:6px!important;font-weight:700;color:var(--navy)!important}
   .nota-copia textarea{display:block;width:100%;min-height:64px;margin-top:4px;font:400 13px 'Lato',sans-serif}
+  /* Tarjeta de la oficina: lo que se puede cambiar se toca en la propia tarjeta. */
+  .tarjeta-cab{display:flex;align-items:flex-start;gap:6px}.tarjeta-cab>b{flex:1;min-width:0;font-size:16px;overflow-wrap:anywhere}
+  .menu-caja{position:relative}
+  button.mas{min-height:40px;min-width:40px;padding:0;border:0;background:transparent;border-radius:50%;font-size:22px;line-height:1;margin:-6px -6px 0 0}
+  button.mas:hover{background:#e8ecf6}
+  .menu-tarjeta{position:absolute;z-index:20;top:100%;left:0;min-width:210px;background:#fff;border:1px solid #c9d0e2;border-radius:12px;box-shadow:0 8px 24px rgba(20,32,63,.2);padding:6px;display:flex;flex-direction:column}
+  .menu-tarjeta.derecha{left:auto;right:0}
+  .menu-op{display:flex;align-items:center;justify-content:flex-start;min-height:44px;width:100%;padding:0 12px;border:0;border-radius:8px;background:transparent;font:700 14px 'Lato',sans-serif;color:var(--tinta);text-align:left;text-decoration:none;cursor:pointer}
+  .menu-op:hover{background:#e8ecf6}
+  button.dir-tocable{display:inline-flex;justify-content:flex-start;text-align:left;min-height:40px;padding:0;border:0;border-radius:6px;background:transparent;font:700 14px 'Lato',sans-serif;color:#1a56db;text-decoration:underline dotted;text-underline-offset:4px;max-width:100%}
+  button.dir-tocable.falta{color:#991b1b}
+  button.dir-tocable .chev{text-decoration:none;color:var(--suave);margin-left:4px}
+  .pedido-caja{margin-top:8px;border-top:1px solid #e6e9f2;padding-top:4px}
+  .pedido-cab{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  button.pedido-ver{border:0;background:transparent;padding:0;min-height:40px;justify-content:flex-start;font:700 13px 'Lato',sans-serif;color:var(--navy);text-align:left}
+  .pedido-detalle{white-space:pre-line;background:var(--fondo);border-radius:8px;padding:10px;font-size:13px;margin-top:4px}
+  .form-edicion{display:flex;flex-direction:column;gap:8px;background:var(--fondo);border:1px solid var(--borde);border-radius:10px;padding:12px;margin-top:8px}
+  .form-titulo{font-size:14px}
+  .campo-form{display:flex;flex-direction:column;align-items:stretch;gap:3px;font-size:12px}
+  .campo-form input,.campo-form select,.campo-form textarea{width:100%;font:400 14px 'Lato',sans-serif;border:1px solid #c9d0e2;border-radius:8px;padding:8px 10px;background:#fff;color:var(--tinta);min-height:40px}
+  .barra-form{display:flex;gap:8px}
+  .form-edicion p.msg-form{margin:0;color:#991b1b;font-weight:700;font-size:13px}.form-edicion p.msg-form:empty{display:none}
+  .form-edicion p.nota-form{margin:0;font-size:12px;color:var(--suave)}
+  .caja-ubic{display:flex;flex-direction:column;gap:6px;align-items:flex-start;margin-top:6px}
   .chofer body{padding:0;background:transparent}
   /* El chofer ve solo el mapa de su recorrido. */
   .chofer header,.chofer #panel main>.fila-botones,.chofer #resumen,.chofer #retiros,.chofer .nota-mapa,.chofer #camionetas,.chofer .pie,

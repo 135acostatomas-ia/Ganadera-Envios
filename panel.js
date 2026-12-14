@@ -4,6 +4,7 @@
   'use strict';
 
   var API = 'https://n8n.marcostudio.link/webhook/ganadera-envios-pedidos';
+  var API_EDITAR = 'https://n8n.marcostudio.link/webhook/ganadera-envios-editar';
   var API_CAMIONETAS = 'https://n8n.marcostudio.link/webhook/ganadera-envios-camionetas';
   var ZONA_HORARIA = 'America/Argentina/Buenos_Aires';
   var RETIROS = {
@@ -24,6 +25,7 @@
   var camionetas = [];
   var errorGPS = false;
   var consultandoGPS = false;
+  var pendienteRedibujar = false;
 
   function $(id) { return document.getElementById(id); }
   function leer(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
@@ -737,11 +739,258 @@
     }
   }
 
-  function detalleEntrega(cuerpo, item) {
+  // ---------- Tarjeta de la oficina: se toca lo que se quiere cambiar ----------
+
+  function hayFormulario() { return !!document.querySelector('.form-edicion'); }
+
+  function cerrarFormulario(form) {
+    form.remove();
+    if (pendienteRedibujar && !hayFormulario()) { pendienteRedibujar = false; recalcular(); }
+  }
+
+  function cerrarMenus() {
+    document.querySelectorAll('.menu-tarjeta').forEach(function (m) { m.remove(); });
+  }
+  document.addEventListener('click', function (e) {
+    document.querySelectorAll('.menu-tarjeta').forEach(function (m) { if (!m.parentNode.contains(e.target)) m.remove(); });
+  });
+
+  // Menú chico que aparece pegado al botón que se tocó. opciones: [{texto, accion} o {texto, url}]
+  function menuDe(caja, opciones, derecha) {
+    var m = crear('div', 'menu-tarjeta' + (derecha ? ' derecha' : ''));
+    m.setAttribute('role', 'menu');
+    opciones.forEach(function (o) {
+      var b = o.url ? enlace('menu-op', o.texto, o.url) : crear('button', 'menu-op', o.texto);
+      if (!o.url) b.type = 'button';
+      b.addEventListener('click', function () { m.remove(); if (o.accion) o.accion(); });
+      m.appendChild(b);
+    });
+    caja.appendChild(m);
+    return m;
+  }
+
+  function avisoTemporal(cuerpo, texto) {
+    var p = nota(cuerpo, texto);
+    clearTimeout(p.espera);
+    p.espera = setTimeout(function () { p.remove(); }, 4000);
+  }
+
+  function copiarConAviso(texto, listo, cuerpo) {
+    return copiar(texto, crear('button'), listo, cuerpo).then(function (ok) { if (ok) avisoTemporal(cuerpo, listo); });
+  }
+
+  function seguimientoDesdeMenu(pedido, cuerpo) {
+    var falso = crear('button');
+    nota(cuerpo, 'Preparando el seguimiento…');
+    compartir(pedido, falso, cuerpo).then(function () {
+      if (falso.classList.contains('copiado')) avisoTemporal(cuerpo, '✓ Seguimiento copiado');
+    });
+  }
+
+  // Manda el cambio a la planilla (n8n verifica que la fila siga siendo ese cliente).
+  async function guardarEnPlanilla(pedido, cambios) {
+    var r = await fetch(API_EDITAR, {
+      method: 'POST',
+      headers: { 'x-clave-chofer': estado.clave, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fila: pedido.fila, cliente: pedido.cliente, quien: 'Panel de reparto', cambios: cambios }),
+      cache: 'no-store'
+    });
+    if (r.status === 401) throw new Error('La clave ya no sirve. Actualizá la página y entrá de nuevo.');
+    var datos = await r.json();
+    if (!datos.ok) throw new Error(datos.error || 'No se pudo guardar.');
+    return datos.cambios || [];
+  }
+
+  var listasCreadas = 0;
+  function campoForm(etiqueta, valor, tipo, lista) {
+    var caja = crear('label', 'campo-form');
+    caja.appendChild(crear('span', '', etiqueta));
+    var input;
+    if (tipo === 'area') { input = crear('textarea'); input.rows = 3; }
+    else if (tipo === 'select') {
+      input = crear('select');
+      (lista || []).forEach(function (o) { var op = crear('option', '', o || 'Sin definir'); op.value = o; input.appendChild(op); });
+    } else {
+      input = crear('input');
+      input.type = 'text';
+      if (lista && lista.length) {
+        var dl = crear('datalist');
+        dl.id = 'lista-form-' + (++listasCreadas);
+        lista.forEach(function (o) { var op = crear('option'); op.value = o; dl.appendChild(op); });
+        input.setAttribute('list', dl.id);
+        caja.appendChild(dl);
+      }
+    }
+    input.value = valor || '';
+    caja.appendChild(input);
+    return { caja: caja, input: input };
+  }
+
+  // Formulario chico dentro de la tarjeta. Solo se manda lo que cambió.
+  function formularioEdicion(pedido, titulo, campos, alCerrar) {
+    var form = crear('form', 'form-edicion');
+    form.appendChild(crear('b', 'form-titulo', titulo));
+    var refs = campos.map(function (c) {
+      var r = campoForm(c.etiqueta, c.valor, c.tipo, c.lista);
+      r.clave = c.clave;
+      r.inicial = String(c.valor || '').trim();
+      form.appendChild(r.caja);
+      return r;
+    });
+    var msg = crear('p', 'msg-form');
+    var barra = crear('div', 'barra-form');
+    var botonGuardar = crear('button', 'principal mini', 'Guardar');
+    botonGuardar.type = 'submit';
+    var cancelar = crear('button', 'mini', 'Cancelar');
+    cancelar.type = 'button';
+    cancelar.addEventListener('click', function () { cerrarFormulario(form); alCerrar(); });
+    barra.appendChild(botonGuardar);
+    barra.appendChild(cancelar);
+    form.appendChild(msg);
+    form.appendChild(barra);
+    form.appendChild(crear('p', 'nota-form', 'Se guarda en la planilla.'));
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var cambios = {};
+      refs.forEach(function (r) { var v = r.input.value.trim(); if (v !== r.inicial) cambios[r.clave] = v; });
+      if (!Object.keys(cambios).length) { msg.textContent = 'No cambiaste nada.'; return; }
+      botonGuardar.disabled = true;
+      cancelar.disabled = true;
+      botonGuardar.textContent = 'Guardando…';
+      msg.textContent = '';
+      try {
+        await guardarEnPlanilla(pedido, cambios);
+        cerrarFormulario(form);
+        alCerrar();
+        cargar();
+      } catch (err) {
+        msg.textContent = err && err.message && !/fetch|network/i.test(err.message) ? err.message : 'Sin conexión. Probá de nuevo.';
+        botonGuardar.disabled = false;
+        cancelar.disabled = false;
+        botonGuardar.textContent = 'Guardar';
+      }
+    });
+    setTimeout(function () { var primero = form.querySelector('input,textarea,select'); if (primero) primero.focus(); }, 0);
+    return form;
+  }
+
+  function tarjetaOficina(cuerpo, item) {
     var p = item.pedido;
     var lugar = p.localidad || (/^zona/i.test(p.zona) ? '' : p.zona);
-    cuerpo.appendChild(crear('b', '', (p.cliente || 'Sin nombre') + (lugar ? ' · ' + lugar : '')));
-    cuerpo.appendChild(crear('p', '', (p.direccion || 'Sin dirección') + '\n' + (p.franja ? 'Franja: ' + p.franja : 'Sin franja') + (p.observaciones ? '\n' + p.observaciones : '')));
+
+    // Nombre y menú de tres puntitos (lo que se usa poco).
+    var cab = crear('div', 'tarjeta-cab');
+    cab.appendChild(crear('b', '', (p.cliente || 'Sin nombre') + (lugar ? ' · ' + lugar : '')));
+    var masCaja = crear('div', 'menu-caja');
+    var mas = crear('button', 'mas', '⋯');
+    mas.type = 'button';
+    mas.setAttribute('aria-label', 'Más opciones');
+    mas.setAttribute('aria-haspopup', 'menu');
+    mas.addEventListener('click', function () {
+      var abierto = masCaja.querySelector('.menu-tarjeta');
+      cerrarMenus();
+      if (abierto) return;
+      var ops = [];
+      if (p.telefono) ops.push({ texto: 'Copiar WhatsApp', accion: function () { copiarConAviso('+549' + p.telefono, '✓ Número copiado', cuerpo); } });
+      if (!p.entregado && item.nodo != null && fechaElegida() >= fechaISO(0)) ops.push({ texto: 'Copiar seguimiento', accion: function () { seguimientoDesdeMenu(p, cuerpo); } });
+      var base = estado.datos && estado.datos.planilla;
+      if (base) ops.push({ texto: 'Ver fila en la planilla', url: base + '&range=A' + Number(p.fila) });
+      menuDe(masCaja, ops, true);
+    });
+    masCaja.appendChild(mas);
+    cab.appendChild(masCaja);
+    cuerpo.appendChild(cab);
+
+    // Dirección: se toca y ofrece qué hacer con ella.
+    var dirCaja = crear('div', 'menu-caja');
+    var dir = crear('button', 'dir-tocable' + (p.direccion ? '' : ' falta'));
+    dir.type = 'button';
+    dir.setAttribute('aria-haspopup', 'menu');
+    dir.appendChild(document.createTextNode(p.direccion || 'Sin dirección · tocá para cargarla'));
+    dir.appendChild(crear('span', 'chev', ' ▾'));
+    var formDir = null;
+    var cajaUbic = null;
+    function abrirDireccion() {
+      if (formDir && formDir.isConnected) return;
+      formDir = formularioEdicion(p, 'Cambiar dirección', [
+        { clave: 'direccion', etiqueta: 'Dirección (calle y altura)', valor: p.direccion },
+        { clave: 'localidad', etiqueta: 'Localidad o barrio', valor: p.localidad }
+      ], function () {});
+      cuerpo.insertBefore(formDir, dirCaja.nextSibling);
+    }
+    function abrirUbicacion() {
+      if (cajaUbic && cajaUbic.isConnected) return;
+      cajaUbic = crear('div', 'caja-ubic');
+      cajaUbic.appendChild(editorUbicacion(p));
+      var cerrar = crear('button', 'mini', 'Cerrar');
+      cerrar.type = 'button';
+      cerrar.addEventListener('click', function () { cajaUbic.remove(); vistaPrevia(null); });
+      cajaUbic.appendChild(cerrar);
+      cuerpo.insertBefore(cajaUbic, dirCaja.nextSibling);
+      if (item.punto && mapa) mapa.panTo([item.punto.lat, item.punto.lng]);
+    }
+    dir.addEventListener('click', function () {
+      var abierto = dirCaja.querySelector('.menu-tarjeta');
+      cerrarMenus();
+      if (abierto) return;
+      var ops = [{ texto: 'Cambiar dirección', accion: abrirDireccion }];
+      if (!p.entregado && p.direccion) ops.push({ texto: item.punto ? 'Ubicar en el mapa' : 'Ubicar a mano', accion: abrirUbicacion });
+      if (p.direccion) ops.push({ texto: 'Copiar dirección', accion: function () { copiarConAviso(p.direccion, '✓ Dirección copiada', cuerpo); } });
+      menuDe(dirCaja, ops, false);
+    });
+    dirCaja.appendChild(dir);
+    cuerpo.appendChild(dirCaja);
+
+    cuerpo.appendChild(crear('p', '', (p.franja ? 'Franja: ' + p.franja : 'Sin franja') + (p.observaciones ? '\n' + p.observaciones : '')));
+    cuerpo.appendChild(chipsDe(item));
+
+    // Pedido: se mira y, al lado, se edita.
+    var pedidoCaja = crear('div', 'pedido-caja');
+    var pedidoCab = crear('div', 'pedido-cab');
+    var titulo = 'Ver pedido' + (p.ticket ? ' · ticket ' + p.ticket : '');
+    var ver = crear('button', 'pedido-ver', titulo + ' ▾');
+    ver.type = 'button';
+    var editar = crear('button', 'mini', 'Editar pedido');
+    editar.type = 'button';
+    pedidoCab.appendChild(ver);
+    pedidoCab.appendChild(editar);
+    var detalle = crear('div', 'pedido-detalle', (p.detalle || 'Sin detalle cargado') + (importe(p.importe) ? '\n\nImporte: ' + pesos(importe(p.importe)) : ''));
+    detalle.hidden = true;
+    ver.addEventListener('click', function () {
+      detalle.hidden = !detalle.hidden;
+      ver.textContent = titulo + (detalle.hidden ? ' ▾' : ' ▴');
+    });
+    var formPed = null;
+    function finEdicion() { editar.textContent = 'Editar pedido'; }
+    editar.addEventListener('click', function () {
+      if (formPed && formPed.isConnected) { cerrarFormulario(formPed); finEdicion(); return; }
+      detalle.hidden = true;
+      ver.textContent = titulo + ' ▾';
+      var pagos = [];
+      ((estado.datos && estado.datos.pedidos) || []).forEach(function (o) { if (o.pago && pagos.indexOf(o.pago) < 0) pagos.push(o.pago); });
+      ['Efectivo', 'Transferencia'].forEach(function (o) { if (!pagos.some(function (x) { return norm(x) === norm(o); })) pagos.push(o); });
+      var salidas = ['', 'TALAR', 'BROWN', 'TALAR Y BROWN'];
+      if (p.saleDe && salidas.indexOf(p.saleDe.toUpperCase()) < 0) salidas.push(p.saleDe);
+      formPed = formularioEdicion(p, 'Editar pedido', [
+        { clave: 'detalle', etiqueta: 'Detalle del pedido', valor: p.detalle, tipo: 'area' },
+        { clave: 'observaciones', etiqueta: 'Observaciones', valor: p.observaciones, tipo: 'area' },
+        { clave: 'franja', etiqueta: 'Franja horaria', valor: p.franja },
+        { clave: 'saleDe', etiqueta: 'Sale de', valor: p.saleDe && salidas.indexOf(p.saleDe.toUpperCase()) >= 0 ? p.saleDe.toUpperCase() : p.saleDe, tipo: 'select', lista: salidas },
+        { clave: 'pago', etiqueta: 'Pago', valor: p.pago, lista: pagos },
+        { clave: 'importe', etiqueta: 'Importe final', valor: p.importe },
+        { clave: 'ticket', etiqueta: 'N° de ticket', valor: p.ticket },
+        { clave: 'facturaA', etiqueta: 'Factura A (CUIT)', valor: p.facturaA }
+      ], finEdicion);
+      pedidoCaja.appendChild(formPed);
+      editar.textContent = 'Cerrar';
+    });
+    pedidoCaja.appendChild(pedidoCab);
+    pedidoCaja.appendChild(detalle);
+    cuerpo.appendChild(pedidoCaja);
+  }
+
+  function chipsDe(item) {
+    var p = item.pedido;
     var chips = crear('div', 'chips');
     function chip(texto, clase) { chips.appendChild(crear('span', 'chip ' + (clase || ''), texto)); }
     if (p.entregado) chip('Entregado', 'ok');
@@ -757,7 +1006,16 @@
     if (p.facturaA) chip('Factura A');
     if (p.categoria) chip('Cliente ' + p.categoria);
     if (p.clienteNuevo) chip('Cliente nuevo');
-    cuerpo.appendChild(chips);
+    return chips;
+  }
+
+  function detalleEntrega(cuerpo, item) {
+    if (!esChofer) { tarjetaOficina(cuerpo, item); return; }
+    var p = item.pedido;
+    var lugar = p.localidad || (/^zona/i.test(p.zona) ? '' : p.zona);
+    cuerpo.appendChild(crear('b', '', (p.cliente || 'Sin nombre') + (lugar ? ' · ' + lugar : '')));
+    cuerpo.appendChild(crear('p', '', (p.direccion || 'Sin dirección') + '\n' + (p.franja ? 'Franja: ' + p.franja : 'Sin franja') + (p.observaciones ? '\n' + p.observaciones : '')));
+    cuerpo.appendChild(chipsDe(item));
     if (p.detalle) {
       var det = crear('details');
       det.appendChild(crear('summary', '', 'Ver pedido' + (p.ticket ? ' · ticket ' + p.ticket : '')));
@@ -970,6 +1228,8 @@
 
   function dibujar(plan) {
     estado.plan = plan;
+    // Si alguien está escribiendo un cambio en una tarjeta, no se le borra lo escrito: se redibuja al cerrar.
+    if (!esChofer && document.querySelector('.form-edicion')) { pendienteRedibujar = true; return; }
     dibujarResumen(plan);
     dibujarAvisos(plan);
     dibujarParadas(plan);
