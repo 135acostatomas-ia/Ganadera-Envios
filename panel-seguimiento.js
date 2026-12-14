@@ -250,7 +250,22 @@
     await base().ref().update(cambios);
   }
 
+  // Si se cambia la dirección de un pedido que ya está en la ruta del día, sigue siendo el mismo pedido
+  // (mismo número, misma entrega): solo se actualiza con qué datos se lo reconoce.
+  async function renombrarPedido(fecha, antes, despues) {
+    var k1 = llave(antes), k2 = llave(despues);
+    if (k1 === k2) return;
+    var ref = base().ref('rutas/' + idRuta(fecha) + '/ids');
+    var ids = (await ref.once('value')).val() || {};
+    if (!ids[k1] || ids[k2]) return;
+    var cambios = {};
+    cambios[k1] = null;
+    cambios[k2] = ids[k1];
+    await ref.update(cambios);
+  }
+
   global.GanaderaSeguimiento = {
+    renombrarPedido: renombrarPedido,
     llave: llave, publicar: publicar, cambiarCamioneta: cambiarCamioneta,
     observar: observar, reordenar: reordenar, prepararFirma: prepararFirma, marcarEntregado: marcarEntregado,
     llaveUbicacion: llaveUbicacion, leerUbicaciones: leerUbicaciones, guardarUbicacion: guardarUbicacion

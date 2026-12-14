@@ -68,7 +68,28 @@
     var lista = [];
     if (s.indexOf('talar') >= 0) lista.push('talar');
     if (s.indexOf('brown') >= 0) lista.push('brown');
+    // Un error de tipeo (BOWN, BROWM, TALR) se entiende igual.
+    s.split(' ').forEach(function (palabra) {
+      if (palabra.length < 3) return;
+      if (lista.indexOf('talar') < 0 && distancia(palabra, 'talar') <= 1) lista.push('talar');
+      if (lista.indexOf('brown') < 0 && distancia(palabra, 'brown') <= 1) lista.push('brown');
+    });
     return lista;
+  }
+
+  function distancia(a, b) {
+    var fila = [];
+    for (var j = 0; j <= b.length; j++) fila.push(j);
+    for (var i = 1; i <= a.length; i++) {
+      var anterior = fila[0];
+      fila[0] = i;
+      for (var k = 1; k <= b.length; k++) {
+        var temp = fila[k];
+        fila[k] = Math.min(fila[k] + 1, fila[k - 1] + 1, anterior + (a[i - 1] === b[k - 1] ? 0 : 1));
+        anterior = temp;
+      }
+    }
+    return fila[b.length];
   }
 
   function franjaHoraria(pedido) {
@@ -977,6 +998,9 @@
       try {
         if (Object.keys(cambios).length) await guardarEnPlanilla(p, cambios);
         var nuevo = Object.assign({}, p, { direccion: dir, localidad: loc });
+        if ('direccion' in cambios && window.GanaderaSeguimiento && estado.datos) {
+          try { await GanaderaSeguimiento.renombrarPedido(estado.datos.fecha, p, nuevo); } catch (e) { /* la ruta se rearma al publicar */ }
+        }
         if (elegido === 'auto') {
           delete ubicaciones[claveUbicacion(nuevo)];
           guardar('ganadera-ubicaciones', JSON.stringify(ubicaciones));
@@ -1107,7 +1131,7 @@
     if (p.entregado) chip('Entregado', 'ok');
     else if (item.tarde) chip('Llega tarde', 'mal');
     else if (item.nodo != null && item.franja.hasta != null) chip('A tiempo', 'ok');
-    chip(item.salida.length ? 'Sale de ' + item.salida.map(function (s) { return RETIROS[s].nombre; }).join(' y ') : 'Falta de dónde sale', item.sinSalida ? 'mal' : '');
+    chip(item.salida.length ? 'Sale de ' + item.salida.map(function (s) { return RETIROS[s].nombre; }).join(' y ') : (p.saleDe ? 'No entiendo "Sale de": ' + p.saleDe : 'Falta de dónde sale'), item.sinSalida ? 'mal' : '');
     if (p.armado) chip(p.armado.listos >= p.armado.total ? 'Armado' : 'Falta armar', p.armado.listos >= p.armado.total ? 'ok' : 'mal');
     var pago = formaDePago(p);
     if (pago === 'efectivo') chip('Cobrar ' + (importe(p.importe) ? pesos(importe(p.importe)) : 'en efectivo'));
