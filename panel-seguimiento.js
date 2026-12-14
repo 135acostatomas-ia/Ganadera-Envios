@@ -194,11 +194,17 @@
   async function marcarEntregado(fecha, pedido) {
     var id = await prepararFirma(fecha, pedido), ahora = Date.now();
     var resultado = await base().ref('pedidos/' + id).transaction(function (actual) {
-      if (!actual || actual.estado === 'entregado' || (actual.entrega && actual.entrega.confirmado)) return;
+      // Firebase llama primero con null cuando todavía no leyó el pedido; devolver undefined ahí cancela todo
+      // (la tarjeta quedaba verde pero nada se guardaba). Con null se devuelve null y vuelve a preguntar con el dato real.
+      if (actual === null) return actual;
+      if (actual.estado === 'entregado' || (actual.entrega && actual.entrega.confirmado)) return;
       actual.estado = 'entregado';
       actual.entrega = { confirmado: true, hora: ahora, sinFirma: true, ubicacion: actual.posicion || null };
       return actual;
     }, undefined, false);
+    var guardado = resultado.snapshot && resultado.snapshot.val();
+    // si no se guardó y tampoco figura entregado, es un error: que el chofer lo vea y vuelva a tocar
+    if (!(guardado && guardado.estado === 'entregado')) throw new Error('La entrega no se guardó');
     await base().ref('rutas/' + idRuta(fecha) + '/actualizada').set(ahora);
     return { id: id, confirmado: !!resultado.committed };
   }
