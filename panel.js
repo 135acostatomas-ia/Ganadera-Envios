@@ -346,6 +346,8 @@
     if (!esChofer && ordenDelChofer && estado.datos && ordenDelChofer.fecha === estado.datos.fecha) {
       pedidos.forEach(function (p) { if (ordenDelChofer.entregados[GanaderaSeguimiento.llave(p)]) p.entregado = true; });
     }
+    // Lo cancelado desde el panel no entra en la ruta ni en las cuentas; se sigue viendo, en gris.
+    pedidos.forEach(function (p) { p.cancelado = !p.entregado && !esChofer && !!(ordenDelChofer && estado.datos && ordenDelChofer.fecha === estado.datos.fecha && ordenDelChofer.cancelados[GanaderaSeguimiento.llave(p)]); });
     var claves = ['talar', 'brown'];
     var puntos = claves.map(function (c) { return RETIROS[c]; });
     var items = pedidos.map(function (pedido) {
@@ -367,7 +369,7 @@
       ? items.filter(function (i) { return suyas.indexOf(GanaderaSeguimiento.llave(i.pedido)) >= 0; })
         .sort(function (a, b) { return suyas.indexOf(GanaderaSeguimiento.llave(a.pedido)) - suyas.indexOf(GanaderaSeguimiento.llave(b.pedido)); })
       : items.filter(function (i) { return estado.filtro === 'todos' || i.salida.indexOf(estado.filtro) >= 0; });
-    var entregas = visibles.filter(function (i) { return !i.pedido.entregado && i.nodo != null; }).map(function (i) {
+    var entregas = visibles.filter(function (i) { return !i.pedido.entregado && !i.pedido.cancelado && i.nodo != null; }).map(function (i) {
       var necesita = estado.filtro === 'todos' ? i.salida : [estado.filtro];
       return { tipo: 'entrega', item: i, nodo: i.nodo, necesita: necesita, franja: i.franja };
     });
@@ -420,12 +422,13 @@
     ordenDelChofer = null;
     try {
       dejarDeEscucharRuta = GanaderaSeguimiento.observar(fecha, function (ruta) {
-        var orden = {}, entregados = {}, camionetas = {}, horas = {}, problemas = {}, enCurso = false;
+        var orden = {}, entregados = {}, camionetas = {}, horas = {}, problemas = {}, cancelados = {}, enCurso = false;
         if (ruta) {
           enCurso = ruta.estadoRuta === 'en_curso';
           Object.keys(ruta.pedidos).forEach(function (k) {
             if (ruta.pedidos[k].horaEntrega) horas[k] = ruta.pedidos[k].horaEntrega;
             if (ruta.pedidos[k].problema) problemas[k] = ruta.pedidos[k].problema;
+            if (ruta.pedidos[k].cancelado) cancelados[k] = ruta.pedidos[k].horaCancelado || 1;
           });
           Object.keys(ruta.pedidos).forEach(function (k) { if (ruta.pedidos[k].entregado) entregados[k] = true; });
           var puesto = {};
@@ -434,8 +437,8 @@
           // Qué camioneta lleva cada pedido: la de la ruta, salvo los que otro chofer tomó.
           Object.keys(ruta.pedidos).forEach(function (k) { camionetas[k] = (ruta.camionetas || {})[ruta.pedidos[k].id] || ruta.vehiculoId || ''; });
         }
-        var antes = JSON.stringify(ordenDelChofer && [ordenDelChofer.orden, ordenDelChofer.entregados, ordenDelChofer.camionetas, ordenDelChofer.horas, ordenDelChofer.problemas, ordenDelChofer.enCurso]), ahora = JSON.stringify([orden, entregados, camionetas, horas, problemas, enCurso]);
-        ordenDelChofer = { fecha: fecha, orden: orden, entregados: entregados, camionetas: camionetas, horas: horas, problemas: problemas, enCurso: enCurso };
+        var antes = JSON.stringify(ordenDelChofer && [ordenDelChofer.orden, ordenDelChofer.entregados, ordenDelChofer.camionetas, ordenDelChofer.horas, ordenDelChofer.problemas, ordenDelChofer.enCurso, ordenDelChofer.cancelados]), ahora = JSON.stringify([orden, entregados, camionetas, horas, problemas, enCurso, cancelados]);
+        ordenDelChofer = { fecha: fecha, orden: orden, entregados: entregados, camionetas: camionetas, horas: horas, problemas: problemas, enCurso: enCurso, cancelados: cancelados };
         if (antes !== ahora && estado.datos && estado.datos.fecha === fecha) recalcular();
       });
     } catch (e) { dejarDeEscucharRuta = null; rutaEscuchada = ''; }
@@ -470,6 +473,7 @@
     if (!datos) return null;
     var k = GanaderaSeguimiento.llave(p);
     var o = ordenDelChofer && ordenDelChofer.fecha === datos.fecha ? ordenDelChofer : null;
+    if (p.cancelado) return { clase: 'can', texto: 'Cancelado' };
     if (p.entregado) { var h = o && o.horas[k]; return { clase: 'ent', texto: 'Entregado' + (h ? ' · ' + horaCorta(h) : '') }; }
     if (o && o.problemas[k]) return { clase: 'pro', texto: 'Problema' };
     var puntos = llegadas.fecha === datos.fecha ? (llegadas.porLlave[k] || []).filter(function (x) { return x.m <= 100; }) : [];
@@ -551,7 +555,7 @@
     plan.items.forEach(function (i) { if (i.sinSalida) sinRetiro++; i.salida.forEach(function (s) { porPunto[s]++; }); });
     var conArmado = pedidos.filter(function (p) { return p.armado; });
     var armados = conArmado.filter(function (p) { return p.armado.total && p.armado.listos >= p.armado.total; }).length;
-    var efectivo = pedidos.filter(function (p) { return !p.entregado && formaDePago(p) === 'efectivo'; });
+    var efectivo = pedidos.filter(function (p) { return !p.entregado && !p.cancelado && formaDePago(p) === 'efectivo'; });
     var total = efectivo.reduce(function (s, p) { return s + importe(p.importe); }, 0);
     var entregados = pedidos.filter(function (p) { return p.entregado; }).length;
     var avisos = armarAvisos(plan);
@@ -596,7 +600,7 @@
     }
     plan.items.forEach(function (i) {
       var p = i.pedido;
-      if (p.entregado) return;
+      if (p.entregado || p.cancelado) return;
       if (!p.direccion) agregar(1, i, 'falta la dirección', 'Cargala en la planilla. No entra en la ruta.');
       else if (!i.punto) agregar(1, i, 'no encuentro la dirección', p.direccion + '. No entra en la ruta.', true);
       if (i.tarde) agregar(2, i, 'llegaría tarde', 'Llegada ' + hhmm(i.llegada) + ', pide hasta ' + hhmm(i.franja.hasta) + '. Probá salir antes.');
@@ -790,10 +794,10 @@
       fila.appendChild(cuerpo);
       caja.appendChild(fila);
     });
-    var fuera = plan.items.filter(function (i) { return i.pedido.entregado || i.nodo == null; });
+    var fuera = plan.items.filter(function (i) { return i.pedido.entregado || i.pedido.cancelado || i.nodo == null; });
     fuera.forEach(function (item) {
       var fila = crear('div', 'parada');
-      fila.appendChild(crear('div', 'hora', item.pedido.entregado ? '✓' : '—'));
+      fila.appendChild(crear('div', 'hora', item.pedido.entregado ? '✓' : (item.pedido.cancelado ? '✕' : '—')));
       var cuerpo = crear('div', 'cuerpo');
       detalleEntrega(cuerpo, item);
       fila.appendChild(cuerpo);
@@ -839,7 +843,8 @@
     m.setAttribute('role', 'menu');
     opciones.forEach(function (o) {
       if (o.titulo) { m.appendChild(crear('div', 'menu-tit', o.titulo)); return; }
-      var b = o.url ? enlace('menu-op', o.texto, o.url) : crear('button', 'menu-op', o.texto);
+      if (o.separador) { m.appendChild(crear('div', 'menu-sep')); return; }
+      var b = o.url ? enlace('menu-op' + (o.peligro ? ' peligro' : ''), o.texto, o.url) : crear('button', 'menu-op' + (o.peligro ? ' peligro' : ''), o.texto);
       if (!o.url) b.type = 'button';
       b.addEventListener('click', function () { m.remove(); if (o.accion) o.accion(); });
       m.appendChild(b);
@@ -1084,6 +1089,7 @@
   function tarjetaOficina(cuerpo, item) {
     var p = item.pedido;
     var lugar = p.localidad || (/^zona/i.test(p.zona) ? '' : p.zona);
+    if (p.cancelado) cuerpo.classList.add('cancelado');
 
     // Nombre y menú de tres puntitos (lo que se usa poco).
     var cab = crear('div', 'tarjeta-cab');
@@ -1099,6 +1105,33 @@
         avisoTemporal(cuerpo, 'No se pudo guardar. Probá de nuevo.');
       }
     }
+    async function cambiarCancelado(cancelar) {
+      try {
+        await GanaderaSeguimiento.cancelarPedido(estado.datos.fecha, p, cancelar);
+        avisoTemporal(cuerpo, cancelar ? '✓ Pedido cancelado' : '✓ Pedido reactivado');
+      } catch (err) {
+        avisoTemporal(cuerpo, err && err.message && /entreg/.test(err.message) ? err.message : 'No se pudo guardar. Probá de nuevo.');
+      }
+    }
+    // Cancelar pide confirmación: el botón de abajo es "Volver", para que no se toque sin querer.
+    function pedirCancelar() {
+      var previa = cuerpo.querySelector('.confirmar-caja');
+      if (previa) { previa.remove(); return; }
+      var camioneta = ordenDelChofer && estado.datos && ordenDelChofer.fecha === estado.datos.fecha ? ordenDelChofer.camionetas[GanaderaSeguimiento.llave(p)] : '';
+      var caja = crear('div', 'confirmar-caja');
+      caja.appendChild(crear('b', '', '¿Cancelar el pedido de ' + (p.cliente || 'este cliente') + '?'));
+      caja.appendChild(crear('span', '', 'Se saca de la ruta y desaparece del celular del chofer' + (camioneta ? ' (' + camioneta + ')' : '') + '. No se borra: queda marcado como cancelado.'));
+      var botones = crear('div', 'confirmar-botones');
+      var volver = crear('button', 'mini', 'Volver');
+      var si = crear('button', 'mini peligro', 'Sí, cancelar');
+      volver.type = 'button'; si.type = 'button';
+      volver.addEventListener('click', function () { caja.remove(); });
+      si.addEventListener('click', function () { si.disabled = true; volver.disabled = true; si.textContent = 'Cancelando…'; cambiarCancelado(true); });
+      botones.appendChild(volver);
+      botones.appendChild(si);
+      caja.appendChild(botones);
+      cuerpo.insertBefore(caja, cab.nextSibling);
+    }
     var mas = crear('button', 'mas', '⋯');
     mas.type = 'button';
     mas.setAttribute('aria-label', 'Más opciones');
@@ -1110,9 +1143,12 @@
       var ops = [];
       var base = estado.datos && estado.datos.planilla;
       if (base) ops.push({ texto: 'Ver fila en la planilla', url: base + '&range=A' + Number(p.fila) });
-      if (!p.entregado) {
+      if (p.cancelado) ops.push({ texto: 'Reactivar pedido', accion: function () { cambiarCancelado(false); } });
+      else if (!p.entregado) {
         ops.push({ titulo: 'MARCAR PROBLEMA' });
         MOTIVOS_PROBLEMA.forEach(function (m) { ops.push({ texto: m, accion: function () { cambiarProblema(m); } }); });
+        ops.push({ separador: true });
+        ops.push({ texto: 'Cancelar pedido', peligro: true, accion: pedirCancelar });
       }
       menuDe(masCaja, ops, true);
     });
@@ -1147,7 +1183,7 @@
     cuerpo.appendChild(dirFila);
 
     // Teléfono: un toque copia el número (en la computadora no se abre WhatsApp); al lado, el seguimiento a la vista.
-    var puedeSeguimiento = !p.entregado && item.nodo != null && fechaElegida() >= fechaISO(0);
+    var puedeSeguimiento = !p.entregado && !p.cancelado && item.nodo != null && fechaElegida() >= fechaISO(0);
     if (p.telefono || puedeSeguimiento) {
       var telFila = crear('div', 'tel-fila');
       if (p.telefono) {
@@ -1171,7 +1207,7 @@
     if (llego) cuerpo.appendChild(crear('p', 'llegada-camioneta', llego));
     var datosRuta = ordenDelChofer && estado.datos && ordenDelChofer.fecha === estado.datos.fecha ? ordenDelChofer : null;
     var lleva = datosRuta ? datosRuta.camionetas[GanaderaSeguimiento.llave(p)] : '';
-    var problema = datosRuta && !p.entregado ? datosRuta.problemas[GanaderaSeguimiento.llave(p)] : null;
+    var problema = datosRuta && !p.entregado && !p.cancelado ? datosRuta.problemas[GanaderaSeguimiento.llave(p)] : null;
     if (problema) {
       var cajaProblema = crear('div', 'problema-caja');
       cajaProblema.appendChild(crear('b', '', problema.motivo + (problema.hora ? ' · ' + horaCorta(problema.hora) : '')));
@@ -1294,7 +1330,7 @@
       cajaPago.appendChild(botonPago);
       chips.appendChild(cajaPago);
     } else chip(textoPago, clasePago);
-    if (!p.entregado && p.direccion && !item.punto) chip('No encontré la dirección', 'mal');
+    if (!p.entregado && !p.cancelado && p.direccion && !item.punto) chip('No encontré la dirección', 'mal');
     if (p.facturaA) chip('Factura A');
     if (p.categoria) chip('Cliente ' + p.categoria);
     if (p.clienteNuevo) chip('Cliente nuevo');
@@ -1425,7 +1461,7 @@
     plan.items.forEach(function (item) {
       if (!item.punto) return;
       var m = L.marker([item.punto.lat, item.punto.lng], {
-        icon: icono(colorDe(item), item.pedido.entregado ? '✓' : Number(item.numero) || '•'),
+        icon: icono(colorDe(item), item.pedido.entregado ? '✓' : (item.pedido.cancelado ? '✕' : Number(item.numero) || '•')),
         title: item.pedido.cliente
       }).addTo(capa);
       limites.push([item.punto.lat, item.punto.lng]);

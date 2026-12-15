@@ -91,6 +91,12 @@
       document.getElementById('order-id-label').textContent = 'pedido: ' + orderId + (referencia ? ' · ref. ' + referencia : '');
     });
 
+    db.ref('pedidos/' + orderId + '/estado').on('value', function(snap){
+      if (snap.val() !== 'cancelado') return;
+      document.getElementById('cli-waiting').style.display = 'none';
+      document.getElementById('cli-estado').textContent = 'Este pedido fue cancelado';
+    });
+
     db.ref('pedidos/' + orderId + '/entrega').on('value', function(snap){
       var data = snap.val();
       if (!data || !data.confirmado) return;

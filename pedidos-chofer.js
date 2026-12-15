@@ -75,6 +75,8 @@
   }
 
   function enRuta(p) { return ruta && rutaDe === datos.fecha ? ruta.pedidos[llave(p)] : null; }
+  // Lo que se canceló desde el panel desaparece de la lista del chofer.
+  function estaCancelado(p) { var r = enRuta(p); return !!(r && r.cancelado); }
   function estaEntregado(p) { var r = enRuta(p); return p.entregado || !!(r && r.entregado); }
   function recorridoIniciado() { return !!ruta && rutaDe === datos.fecha && datos.fecha === hoyISO() && ruta.estadoRuta === 'en_curso'; }
 
@@ -97,7 +99,7 @@
   }
   function deOtraCamioneta() {
     if (!miCamioneta()) return [];
-    return enSuOrden(datos.pedidos.filter(function (p) { return !esMio(p) && !estaEntregado(p); }));
+    return enSuOrden(datos.pedidos.filter(function (p) { return !esMio(p) && !estaEntregado(p) && !estaCancelado(p); }));
   }
 
   // Primero lo pendiente, como lo dejó el chofer; lo que él no movió queda en el orden de la planilla.
@@ -117,7 +119,7 @@
   }
 
   function visiblesElegidos() {
-    return enSuOrden(datos.pedidos.filter(function (p) { return esMio(p) && (local === 'Todos' || localesDe(p).indexOf(local) !== -1); }));
+    return enSuOrden(datos.pedidos.filter(function (p) { return esMio(p) && !estaCancelado(p) && (local === 'Todos' || localesDe(p).indexOf(local) !== -1); }));
   }
 
   // Guarda el orden de las tarjetas que están a la vista sin tocar las que oculta el filtro.
