@@ -16,7 +16,7 @@
 
   var estado = { clave: leer('ganadera-clave-pedidos'), modo: 'hoy', fecha: '', filtro: 'todos', datos: null, plan: null };
   var ubicaciones = leerJSON('ganadera-ubicaciones') || {};
-  var pedidoActual = 0;
+  var turnoCarga = 0, turnoPlan = 0; // van separados: redibujar no tiene que descartar una lectura de la planilla
   var esChofer = /(^| )chofer( |$)/.test(document.documentElement.className);
   var mapa = null;
   var capa = null;
@@ -161,6 +161,9 @@
 
   function claveUbicacion(pedido) { return norm(pedido.direccion + '|' + pedido.localidad + '|' + pedido.zona); }
 
+  // Ningún pedido a internet queda colgado: pasado ese tiempo se corta y se sigue.
+  function conLimite(ms) { var c = new AbortController(); setTimeout(function () { c.abort(); }, ms); return c.signal; }
+
   function esperar(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
   // Con "lugar" solo se acepta un resultado que esté en esa localidad o partido (así "Libertad 310, Escobar"
@@ -175,7 +178,7 @@
   function buscarEnMapa(consulta, lugar) {
     var url = 'https://nominatim.openstreetmap.org/search?format=json&limit=' + (lugar ? 4 : 1) + '&countrycodes=ar&bounded=1' +
       (lugar ? '&addressdetails=1' : '') + '&viewbox=-59.35,-33.95,-57.80,-35.15&q=' + encodeURIComponent(consulta);
-    return fetch(url, { headers: { 'Accept-Language': 'es' } })
+    return fetch(url, { headers: { 'Accept-Language': 'es' }, signal: conLimite(8000) })
       .then(function (r) { if (!r.ok) throw new Error('mapa'); return r.json(); })
       .then(function (lista) {
         var r = lugar ? lista.filter(function (x) { return estaEnLugar(x, lugar); })[0] : lista[0];
@@ -194,7 +197,7 @@
     var caba = /^(caba|capital( federal)?|ciudad aut[oó]noma de buenos aires)$/i.test(localidad);
     var url = 'https://apis.datos.gob.ar/georef/api/direcciones?max=1&direccion=' + encodeURIComponent(calle) +
       (caba ? '&provincia=02' : '&provincia=06&localidad=' + encodeURIComponent(localidad));
-    return fetch(url)
+    return fetch(url, { signal: conLimite(8000) })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
         var u = d && d.direcciones && d.direcciones[0] && d.direcciones[0].ubicacion;
@@ -282,7 +285,7 @@
   async function matriz(puntos) {
     try {
       var coords = puntos.map(function (p) { return p.lng + ',' + p.lat; }).join(';');
-      var r = await fetch('https://router.project-osrm.org/table/v1/driving/' + coords + '?annotations=duration,distance');
+      var r = await fetch('https://router.project-osrm.org/table/v1/driving/' + coords + '?annotations=duration,distance', { signal: conLimite(8000) });
       var d = await r.json();
       if (d.code !== 'Ok') throw new Error('rutas');
       return { min: d.durations.map(function (f) { return f.map(function (s) { return s / 60; }); }), m: d.distances, estimada: false };
@@ -881,12 +884,13 @@
 
   // Manda el cambio a la planilla (n8n verifica que la fila siga siendo ese cliente).
   async function guardarEnPlanilla(pedido, cambios) {
-    var r = await fetch(API_EDITAR, {
+    var r = null;
+    try { r = await fetch(API_EDITAR, {
       method: 'POST',
       headers: { 'x-clave-chofer': estado.clave, 'Content-Type': 'application/json' },
       body: JSON.stringify({ fila: pedido.fila, cliente: pedido.cliente, quien: 'Panel de reparto', cambios: cambios }),
-      cache: 'no-store'
-    });
+      cache: 'no-store', signal: conLimite(30000)
+    }); } catch (e) { throw new Error('Sin conexión. Probá de nuevo.'); }
     if (r.status === 401) throw new Error('La clave ya no sirve. Actualizá la página y entrá de nuevo.');
     var datos = await r.json();
     if (!datos.ok) throw new Error(datos.error || 'No se pudo guardar.');
@@ -954,7 +958,7 @@
         await guardarEnPlanilla(pedido, cambios);
         cerrarFormulario(form);
         alCerrar();
-        cargar();
+        trasGuardar(pedido, cambios);
       } catch (err) {
         msg.textContent = err && err.message && !/fetch|network/i.test(err.message) ? err.message : 'Sin conexión. Probá de nuevo.';
         botonGuardar.disabled = false;
@@ -1082,7 +1086,7 @@
           compartirUbicacion(nuevo, { lat: elegido.lat, lng: elegido.lng }, 'guardar');
         }
         form.cerrar();
-        cargar();
+        trasGuardar(p, cambios);
       } catch (err) {
         msg.textContent = err && err.message && !/fetch|network/i.test(err.message) ? err.message : 'Sin conexión. Probá de nuevo.';
         botonGuardar.disabled = false;
@@ -1255,7 +1259,7 @@
         botonPago.textContent = 'Guardando…';
         try {
           await guardarEnPlanilla(p, { pago: valor });
-          cargar();
+          trasGuardar(p, { pago: valor });
         } catch (err) {
           botonPago.disabled = false;
           botonPago.textContent = 'No se pudo guardar';
@@ -1479,13 +1483,13 @@
     if (limites.length > 1) mapa.fitBounds(limites, MARGEN_MAPA);
     var linea = plan.paradas.map(function (p) { return p.tipo === 'retiro' ? RETIROS[p.punto] : p.item.punto; });
     if (linea.length < 2) return;
-    var capaActual = capa, turno = pedidoActual, planActual = plan;
+    var capaActual = capa, turno = turnoPlan, planActual = plan;
     fetch('https://router.project-osrm.org/route/v1/driving/' + linea.map(function (p) { return p.lng + ',' + p.lat; }).join(';') + '?overview=full&geometries=geojson')
       .then(function (r) { return r.json(); })
       .then(function (d) { return d.routes[0].geometry.coordinates.map(function (c) { return [c[1], c[0]]; }); })
       .catch(function () { return linea.map(function (p) { return [p.lat, p.lng]; }); })
       .then(function (coords) {
-        if (turno === pedidoActual && estado.plan === planActual) L.polyline(coords, { color: '#d92b2b', weight: 4, opacity: 0.8 }).addTo(capaActual);
+        if (turno === turnoPlan && estado.plan === planActual) L.polyline(coords, { color: '#d92b2b', weight: 4, opacity: 0.8 }).addTo(capaActual);
       });
   }
 
@@ -1538,7 +1542,7 @@
     if (esChofer || consultandoGPS || document.hidden || !estado.clave || $('panel').hidden || fechaElegida() !== fechaISO(0)) return;
     consultandoGPS = true;
     try {
-      var respuesta = await fetch(API_CAMIONETAS, { headers: { 'x-clave-chofer': estado.clave }, cache: 'no-store' });
+      var respuesta = await fetch(API_CAMIONETAS, { headers: { 'x-clave-chofer': estado.clave }, cache: 'no-store', signal: conLimite(20000) });
       if (respuesta.status === 401) return; // la clave la resuelve la carga de pedidos
       var datos = await respuesta.json();
       if (!datos.ok) throw new Error('gps');
@@ -1564,8 +1568,8 @@
 
   function dibujar(plan) {
     estado.plan = plan;
-    // Si alguien está escribiendo un cambio en una tarjeta, no se le borra lo escrito: se redibuja al cerrar.
-    if (!esChofer && document.querySelector('.form-edicion')) { pendienteRedibujar = true; return; }
+    // Si alguien está escribiendo un cambio o tiene un menú abierto, no se le borra: se redibuja al cerrar.
+    if (!esChofer && document.querySelector('.form-edicion, .menu-tarjeta')) { pendienteRedibujar = true; return; }
     dibujarResumen(plan);
     dibujarAvisos(plan);
     dibujarParadas(plan);
@@ -1574,9 +1578,9 @@
 
   function recalcular() {
     if (!estado.datos) return;
-    var turno = ++pedidoActual;
+    var turno = ++turnoPlan;
     planificar(estado.datos.pedidos).then(function (plan) {
-      if (turno !== pedidoActual) return;
+      if (turno !== turnoPlan) return;
       dibujar(plan);
       var partes = [];
       if (esChofer) { mostrarAviso(''); avisarMapaListo(plan); return; }
@@ -1614,14 +1618,21 @@
     });
   }
 
-  async function cargar() {
+  var cargando = 0; // número de la lectura de la planilla en marcha (0: ninguna)
+  var huella = ''; // la última respuesta de la planilla tal como llegó, para no redibujar si no cambió nada
+  var falloCarga = false;
+
+  // deFondo: se actualiza sola, sin apagar el botón ni borrar lo que se está viendo.
+  // urgente: otro dispositivo avisó un cambio; no espera a la lectura que esté en marcha.
+  async function cargar(deFondo, urgente) {
     if (!estado.clave) { pedirClave(); return; }
-    var turno = ++pedidoActual;
+    if (deFondo && cargando && !urgente) return;
+    var turno = cargando = ++turnoCarga;
     var fecha = fechaElegida();
     $('ingreso').hidden = true;
     $('selector-dia').hidden = false;
     $('panel').hidden = false;
-    $('actualizar').disabled = true;
+    if (!deFondo) $('actualizar').disabled = true;
     if (estado.datos && estado.datos.fecha !== fecha) {
       estado.datos = null; estado.plan = null;
       ['resumen', 'retiros', 'avisos', 'paradas', 'enlaces-mapa'].forEach(function (id) { $(id).textContent = ''; });
@@ -1629,39 +1640,105 @@
     }
     marcarControles();
     dibujarCamionetas();
-    buscarCamionetas();
+    if (!deFondo) buscarCamionetas();
     if (!estado.datos) mostrarAviso('Buscando pedidos…');
+    var datos = null, texto = '';
     try {
-      var respuesta = await fetch(API + '?fecha=' + fecha, { headers: { 'x-clave-chofer': estado.clave }, cache: 'no-store' });
-      if (turno !== pedidoActual) return;
+      var respuesta = await fetch(API + '?fecha=' + fecha, { headers: { 'x-clave-chofer': estado.clave }, cache: 'no-store', signal: conLimite(20000) });
+      if (turno !== turnoCarga) return;
       if (respuesta.status === 401) {
         estado.clave = ''; estado.datos = null;
         guardar('ganadera-clave-pedidos', '');
         pedirClave('Clave incorrecta.');
         return;
       }
-      var datos = await respuesta.json();
-      if (turno !== pedidoActual) return;
-      if (!datos.ok) { mostrarAviso(datos.error || 'No se pudieron leer los pedidos.'); return; }
-      guardar('ganadera-clave-pedidos', estado.clave);
-      estado.datos = datos;
-      marcarControles();
-      escucharOrdenDelChofer(fecha);
-      await traerUbicacionesCompartidas(datos.pedidos);
-      if (turno !== pedidoActual) return;
-      var faltan = datos.pedidos.filter(function (p) { return p.direccion && !ubicaciones[claveUbicacion(p)]; });
-      for (var i = 0; i < faltan.length; i++) {
-        mostrarAviso('Ubicando direcciones en el mapa… ' + (i + 1) + ' de ' + faltan.length);
-        try { await ubicar(faltan[i]); } catch (e) { /* queda como no encontrada */ }
-        if (turno !== pedidoActual) return;
-      }
-      recalcular();
+      datos = await respuesta.json();
+      if (turno !== turnoCarga) return;
+      if (!datos.ok) { falloCarga = true; mostrarAviso(datos.error || 'No se pudieron leer los pedidos.'); return; }
     } catch (e) {
-      if (turno === pedidoActual) mostrarAviso('Sin conexión. Revisá la señal y tocá Actualizar.');
+      if (turno !== turnoCarga) return;
+      falloCarga = true;
+      mostrarAviso(estado.datos ? 'Sin conexión: estás viendo lo de las ' + estado.datos.actualizado + '. Se vuelve a intentar solo.' : 'Sin conexión. Revisá la señal y tocá Actualizar.');
+      return;
     } finally {
-      $('actualizar').disabled = false;
+      // El botón depende solo de la planilla: nunca espera al mapa ni al buscador de direcciones.
+      if (cargando === turno) { cargando = 0; $('actualizar').disabled = false; }
     }
+    guardar('ganadera-clave-pedidos', estado.clave);
+    texto = JSON.stringify([datos.fecha, datos.sinFecha, datos.pedidos]);
+    if (estado.datos && estado.plan && texto === huella) {
+      estado.datos.actualizado = datos.actualizado;
+      marcarControles();
+      if (esChofer) avisarMapaListo(estado.plan); // sin redibujar, para no moverle el mapa
+      if (falloCarga) { falloCarga = false; recalcular(); }
+      if (!deFondo) ubicarFaltantes(estado.datos);
+      return;
+    }
+    huella = texto;
+    falloCarga = false;
+    estado.datos = datos;
+    marcarControles();
+    escucharOrdenDelChofer(fecha);
+    escucharCambios(fecha);
+    var dibujado = false;
+    await Promise.race([esperar(4000), traerUbicacionesCompartidas(datos.pedidos).then(function (cambio) {
+      if (cambio && dibujado && estado.datos === datos) recalcular();
+    })]);
+    if (estado.datos !== datos) return;
+    dibujado = true;
+    // En la oficina se ve el cambio enseguida y las direcciones nuevas se ubican después.
+    // El celular del chofer espera a tenerlas todas, para no empezar un recorrido incompleto.
+    if (esChofer) await ubicarFaltantes(datos);
+    else ubicarFaltantes(datos);
+    if (estado.datos === datos) recalcular();
   }
+
+  var ubicando = null, noEncontradas = {};
+  async function ubicarFaltantes(datos) {
+    if (ubicando === datos) return;
+    var faltan = datos.pedidos.filter(function (p) {
+      var clave = claveUbicacion(p);
+      return p.direccion && !ubicaciones[clave] && !(Date.now() - noEncontradas[clave] < 600000);
+    });
+    if (!faltan.length) return;
+    ubicando = datos;
+    for (var i = 0; i < faltan.length; i++) {
+      mostrarAviso('Ubicando direcciones en el mapa… ' + (i + 1) + ' de ' + faltan.length);
+      var punto = null;
+      try { punto = await ubicar(faltan[i]); } catch (e) { /* queda como no encontrada */ }
+      if (!punto) noEncontradas[claveUbicacion(faltan[i])] = Date.now();
+      if (estado.datos !== datos) return; // llegó una lectura nueva, que ubica las suyas
+      if (punto && !esChofer) recalcular();
+    }
+    ubicando = null;
+    if (!esChofer) recalcular();
+  }
+
+  // Lo que se guardó en la planilla se ve en el momento; después se confirma con la planilla y se avisa a los demás.
+  function trasGuardar(pedido, cambios) {
+    var datos = estado.datos;
+    if (datos) {
+      // Mientras se editaba pudo llegar una lectura nueva: se busca el mismo pedido en la lista actual.
+      datos.pedidos.forEach(function (p) { if (p.fila === pedido.fila && p.cliente === pedido.cliente) Object.assign(p, cambios); });
+      huella = '';
+      recalcular();
+      try { GanaderaSeguimiento.avisarCambio(datos.fecha).catch(function () {}); } catch (e) { /* los demás lo ven en la próxima lectura */ }
+    }
+    cargar(true, true);
+  }
+
+  // Otro dispositivo cambió algo en la planilla: se vuelve a leer en el momento.
+  var dejarDeEscucharCambios = null, cambiosDe = '';
+  function escucharCambios(fecha) {
+    if (cambiosDe === fecha) return;
+    if (dejarDeEscucharCambios) dejarDeEscucharCambios();
+    dejarDeEscucharCambios = null;
+    cambiosDe = fecha;
+    try { dejarDeEscucharCambios = GanaderaSeguimiento.observarCambios(fecha, function () { if (aLaVista()) cargar(true, true); }); } catch (e) { cambiosDe = ''; }
+  }
+
+  // El mapa del celular del chofer está oculto mientras mira la pestaña Pedidos.
+  function aLaVista() { return !document.hidden && !!estado.clave && !$('panel').hidden && (!esChofer || window.innerWidth > 0); }
 
   $('ingreso').addEventListener('submit', function (e) {
     e.preventDefault();
@@ -1684,7 +1761,7 @@
     estado.fecha = v;
     cargar();
   });
-  $('actualizar').addEventListener('click', cargar);
+  $('actualizar').addEventListener('click', function () { noEncontradas = {}; cargar(); });
   document.querySelectorAll('[data-filtro]').forEach(function (b) {
     b.addEventListener('click', function () { estado.filtro = b.dataset.filtro; marcarControles(); recalcular(); });
   });
@@ -1692,15 +1769,20 @@
   $('minutos').addEventListener('change', recalcular);
   // Se actualiza cada vez que alguien entra: al abrir la página y al volver a ella.
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden && estado.clave && !$('panel').hidden && !$('actualizar').disabled) cargar();
+    if (aLaVista()) cargar(true, true);
   });
+  // Y sola, sin tocar nada: cada minuto (por lo que se cambia a mano en la planilla) y cuando vuelve la señal.
+  setInterval(function () { if (aLaVista()) cargar(true); }, 60000);
+  window.addEventListener('online', function () { if (aLaVista()) cargar(true, true); });
+  setInterval(function () {
+    if (pendienteRedibujar && !document.querySelector('.form-edicion, .menu-tarjeta')) { pendienteRedibujar = false; recalcular(); }
+  }, 1000);
 
   setInterval(buscarCamionetas, 60000);
   // Cada minuto se fija si alguien corrigió una ubicación (la oficina desde el panel o el chofer desde su celular).
   setInterval(function () {
     if (document.hidden || !estado.datos || !estado.clave) return;
-    var turno = pedidoActual;
-    traerUbicacionesCompartidas(estado.datos.pedidos).then(function (cambio) { if (cambio && turno === pedidoActual) recalcular(); });
+    traerUbicacionesCompartidas(estado.datos.pedidos).then(function (cambio) { if (cambio) recalcular(); });
   }, 60000);
 
   var pedida = /[?&]fecha=(\d{4}-\d{2}-\d{2})/.exec(window.location.search);

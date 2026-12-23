@@ -184,6 +184,24 @@
   }
 
 
+  // Aviso entre dispositivos: "cambió algo en la planilla de este día". Quien lo escucha vuelve a leer los pedidos
+  // en el momento. Va aparte de la ruta, igual que el orden previo. Lo que mandó esta misma pantalla se ignora.
+  var estaPantalla = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  function rutaDeCambios(fecha) { return 'rutas/cambios-' + fecha; }
+  async function avisarCambio(fecha) {
+    await base().ref(rutaDeCambios(fecha)).set({ t: Date.now(), de: estaPantalla });
+  }
+  function observarCambios(fecha, avisar) {
+    var ref = base().ref(rutaDeCambios(fecha)), primero = true;
+    function alCambiar(snap) {
+      var v = snap.val();
+      if (primero) { primero = false; return; } // lo que ya estaba al abrir no es una novedad
+      if (v && v.de !== estaPantalla) avisar();
+    }
+    ref.on('value', alCambiar);
+    return function () { ref.off('value', alCambiar); };
+  }
+
   // El chofer movió las tarjetas. Con el recorrido empezado cambia la ruta y devuelve las paradas como quedaron;
   // si todavía no empezó, guarda el orden aparte para que lo vean el panel y los otros celulares.
   async function reordenar(fecha, llaves) {
@@ -371,6 +389,7 @@
     leerCerca: leerCerca, tomarPedidos: tomarPedidos, marcarProblema: marcarProblema, cancelarPedido: cancelarPedido,
     renombrarPedido: renombrarPedido,
     llave: llave, publicar: publicar, cambiarCamioneta: cambiarCamioneta,
+    avisarCambio: avisarCambio, observarCambios: observarCambios,
     observar: observar, reordenar: reordenar, prepararFirma: prepararFirma, marcarEntregado: marcarEntregado,
     llaveUbicacion: llaveUbicacion, leerUbicaciones: leerUbicaciones, guardarUbicacion: guardarUbicacion
   };

@@ -432,7 +432,11 @@
     lista.appendChild(seccion);
   }
 
+  // Mientras el chofer arrastra una tarjeta no se redibuja la lista: se le cortaría el movimiento.
+  var arrastrando = false, faltaDibujar = false;
+
   function dibujar() {
+    if (arrastrando) { faltaDibujar = true; return; }
     var lista = $('po-lista');
     var filtros = $('po-filtros');
     lista.textContent = '';
@@ -501,14 +505,15 @@
     $('po-error').textContent = mensaje || '';
   }
 
-  function cargar() {
+  // deFondo: se actualiza sola, sin apagar el botón.
+  function cargar(deFondo) {
     if (!clave) { pedirClave(); return; }
     var numero = ++pedidoActual;
     var control = new AbortController();
     var corte = setTimeout(function () { control.abort(); }, 20000);
     $('po-ingreso').hidden = true;
     $('po-contenido').hidden = false;
-    $('po-actualizar').disabled = true;
+    if (!deFondo) $('po-actualizar').disabled = true;
     if (!datos) $('po-resumen').textContent = 'Buscando pedidos…';
 
     fetch(API + '?fecha=' + fechaPedida(), { headers: { 'x-clave-chofer': clave }, cache: 'no-store', signal: control.signal })
@@ -525,6 +530,7 @@
         guardar('ganadera-clave-pedidos', clave);
         aviso('');
         escucharRuta();
+        escucharCambios();
         dibujar();
         mapaDelReparto();
       })
@@ -537,6 +543,16 @@
         clearTimeout(corte);
         if (numero === pedidoActual) $('po-actualizar').disabled = false;
       });
+  }
+
+  // La oficina cambió algo en la planilla (pago, dirección, de dónde sale): se vuelve a leer en el momento.
+  var dejarDeEscucharCambios = null, cambiosDe = '';
+  function escucharCambios() {
+    if (cambiosDe === datos.fecha) return;
+    if (dejarDeEscucharCambios) dejarDeEscucharCambios();
+    dejarDeEscucharCambios = null;
+    cambiosDe = datos.fecha;
+    try { dejarDeEscucharCambios = GanaderaSeguimiento.observarCambios(datos.fecha, function () { if (!document.hidden && clave) cargar(true); }); } catch (e) { cambiosDe = ''; }
   }
 
   function escucharRuta() {
@@ -801,7 +817,7 @@
   });
   ponerLimites();
 
-  $('po-actualizar').addEventListener('click', cargar);
+  $('po-actualizar').addEventListener('click', function () { cargar(); });
 
   // Con el dedo: mantener apretada la tarjeta medio segundo y arrastrar, como un ícono del celular.
   if (window.Sortable) {
@@ -811,10 +827,14 @@
       forceFallback: true, fallbackTolerance: 4, animation: 180,
       chosenClass: 'po-elegida', ghostClass: 'po-hueco',
       scroll: true, forceAutoScrollFallback: true, scrollSensitivity: 90, scrollSpeed: 14,
+      onStart: function () { arrastrando = true; },
       onChoose: function () { if (navigator.vibrate) navigator.vibrate(40); },
       onEnd: function (e) {
         soltadoEn = Date.now();
+        arrastrando = false;
         if (e.oldIndex !== e.newIndex) aplicarOrden(llavesEnPantalla());
+        else if (faltaDibujar) dibujar();
+        faltaDibujar = false;
       }
     });
     $('po-lista').addEventListener('contextmenu', function (e) { e.preventDefault(); });
@@ -822,10 +842,11 @@
 
   // Se actualiza cada vez que alguien entra: al abrir la app y al volver a ella.
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden && clave) cargar();
+    if (!document.hidden && clave) cargar(true);
   });
+  window.addEventListener('online', function () { if (!document.hidden && clave) cargar(true); });
   // Y mientras está abierta, cada tanto, para ver los cambios que hace la oficina (por ejemplo, un pago).
-  setInterval(function () { if (!document.hidden && clave && datos) cargar(); }, 90000);
+  setInterval(function () { if (!document.hidden && clave) cargar(true); }, 60000);
 
   verPestana(leer('ganadera-pestana'));
   cargar();
