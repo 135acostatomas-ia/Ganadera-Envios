@@ -85,25 +85,29 @@
 
   // Esta página no muestra mapa ni la ubicación de la camioneta: solo avisa que llega un mensaje
   // cuando el pedido esté cerca, y confirma la entrega.
+  // Todo se actualiza solo, también si un pedido cancelado se reactiva.
+  var cancelado = false, entrega = null, enCamino = document.getElementById('cli-estado').textContent;
+  function mostrar(){
+    var entregado = !!(entrega && entrega.confirmado);
+    document.getElementById('cli-estado').textContent = entregado ? 'Pedido entregado' : cancelado ? 'Este pedido fue cancelado' : enCamino;
+    document.getElementById('cli-waiting').style.display = entregado || cancelado ? 'none' : '';
+    document.getElementById('cli-delivered').style.display = entregado ? 'block' : 'none';
+    if (entregado) document.getElementById('cli-delivered-time').textContent = new Date(entrega.hora).toLocaleTimeString('es-AR', {hour:'2-digit', minute:'2-digit'});
+  }
   if (configured){
-    db.ref('pedidos/' + orderId + '/referencia').once('value', function(snap){
+    db.ref('pedidos/' + orderId + '/referencia').on('value', function(snap){
       var referencia = snap.val();
       document.getElementById('order-id-label').textContent = 'pedido: ' + orderId + (referencia ? ' · ref. ' + referencia : '');
     });
 
     db.ref('pedidos/' + orderId + '/estado').on('value', function(snap){
-      if (snap.val() !== 'cancelado') return;
-      document.getElementById('cli-waiting').style.display = 'none';
-      document.getElementById('cli-estado').textContent = 'Este pedido fue cancelado';
+      cancelado = snap.val() === 'cancelado';
+      mostrar();
     });
 
     db.ref('pedidos/' + orderId + '/entrega').on('value', function(snap){
-      var data = snap.val();
-      if (!data || !data.confirmado) return;
-      document.getElementById('cli-waiting').style.display = 'none';
-      document.getElementById('cli-estado').textContent = 'Pedido entregado';
-      document.getElementById('cli-delivered').style.display = 'block';
-      document.getElementById('cli-delivered-time').textContent = new Date(data.hora).toLocaleTimeString('es-AR', {hour:'2-digit', minute:'2-digit'});
+      entrega = snap.val();
+      mostrar();
     });
   }
 </script>
