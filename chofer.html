@@ -183,6 +183,9 @@
   .po-card .po-retiro.falta{color:var(--red);font-weight:700;}
   .po-barra{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;color:var(--grey);}
   .po-aviso{margin:0 0 12px;padding:10px 12px;border-radius:7px;background:#fdece2;color:#9c1c1c;font-size:13px;font-weight:700;}
+  .po-empezar{display:flex;gap:12px;align-items:center;justify-content:space-between;margin:0 0 12px;padding:12px;background:#fff1cf;border:2px solid #e8a400;border-radius:12px;color:#6b4300;}.po-empezar[hidden]{display:none;}
+  .po-empezar strong{display:block;font-size:15px;}.po-empezar span{display:block;margin-top:2px;font-size:13px;line-height:1.35;}
+  .po-empezar button{flex:none;min-height:48px;padding:8px 16px;border:0;border-radius:6px;background:var(--blue);color:#fff;font:900 13px var(--font-base);text-transform:uppercase;cursor:pointer;}
   .po-lista{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:8px;align-items:start;}
   .po-card{background:#fff;border:1px solid var(--grey-300);border-radius:12px;padding:5px 10px;overflow-wrap:anywhere;}
   .po-card p{margin:0;}
@@ -253,6 +256,7 @@
           <span class="po-chip po-cal" id="po-cal"><span id="po-cal-texto" aria-hidden="true">📅 Otra fecha</span><input type="date" id="po-calendario" aria-label="Elegir otra fecha en el calendario"></span>
         </div>
       </div>
+      <div class="po-empezar" id="po-empezar" role="status" hidden><div><strong>Todavía no empezaste el recorrido</strong><span>Sin eso el cliente no ve la camioneta ni recibe el aviso.</span></div><button type="button" id="po-ir-a-empezar">Ir a empezar</button></div>
       <div class="po-filtros" id="po-filtros"></div>
       <div class="po-barra"><span id="po-resumen" role="status"></span><button type="button" class="po-boton" id="po-actualizar">Actualizar</button></div>
       <p class="po-aviso" id="po-aviso" role="alert" hidden></p>
