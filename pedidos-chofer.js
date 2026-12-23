@@ -62,6 +62,8 @@
   var CAMIONETAS = ['AD916CR', 'AD878VB'];
   var ruta = null; // la ruta guardada del día que se está mirando
   var rutaDe = '';
+  var ordenPrevio = []; // orden compartido de antes de empezar, el mismo que ve el panel
+  var ordenPendiente = null; // {fecha, llaves}: último cambio de orden que todavía se está guardando
   var dejarDeEscuchar = null;
 
   function llave(p) { return GanaderaSeguimiento.llave(p); }
@@ -104,10 +106,13 @@
 
   // Primero lo pendiente, como lo dejó el chofer; lo que él no movió queda en el orden de la planilla.
   function enSuOrden(pedidos) {
-    var suyo = ordenes()[datos.fecha] || [];
+    var pendiente = ordenPendiente && ordenPendiente.fecha === datos.fecha ? ordenPendiente.llaves : null;
+    var compartido = rutaDe === datos.fecha && ordenPrevio.length && !recorridoIniciado() ? ordenPrevio : null;
+    var suyo = pendiente || compartido || ordenes()[datos.fecha] || [];
     // Con el recorrido en marcha manda el orden guardado en la ruta, el mismo para todos los celulares y paneles.
     var enLaRuta = {};
-    if (recorridoIniciado()) (ruta.paradas || []).forEach(function (s, i) { enLaRuta[s.pedidoId] = i; });
+    // Mientras se guarda un cambio vale ese cambio: si no, el siguiente se armaría sobre el orden viejo y lo perdería.
+    if (recorridoIniciado() && !pendiente) (ruta.paradas || []).forEach(function (s, i) { enLaRuta[s.pedidoId] = i; });
     function puesto(p, i) {
       var n = suyo.indexOf(llave(p)), r = enRuta(p);
       var base = r && enLaRuta[r.id] != null ? enLaRuta[r.id] : 10000 + (n >= 0 ? n : 1000 + i);
@@ -128,10 +133,26 @@
     var cola = visibles.slice();
     var final = todas.map(function (k) { return visibles.indexOf(k) >= 0 ? cola.shift() : k; });
     guardarOrden(datos.fecha, final);
+    var cambio = ordenPendiente = { fecha: datos.fecha, llaves: final };
     dibujar();
-    if (recorridoIniciado()) {
-      GanaderaSeguimiento.reordenar(datos.fecha, final).catch(function () { aviso('No se pudo guardar el nuevo orden. Revisá la señal.'); });
-    }
+    enCola(function () {
+      if (ordenPendiente !== cambio) return; // hubo otro cambio después: se guarda solo el último
+      return GanaderaSeguimiento.reordenar(cambio.fecha, final).then(function (paradas) {
+        if (rutaDe !== cambio.fecha) return;
+        if (!paradas) ordenPrevio = final;
+        else if (ruta) ruta.paradas = paradas;
+      }).catch(function () { aviso('No se pudo guardar el nuevo orden. Revisá la señal.'); }).then(function () {
+        if (ordenPendiente === cambio) { ordenPendiente = null; if (datos) dibujar(); }
+      });
+    });
+  }
+
+  // Lo que escribe la ruta va de a uno, en orden, para que un guardado no pise a otro.
+  var cola = Promise.resolve();
+  function enCola(tarea) {
+    var hecho = cola.then(tarea);
+    cola = hecho.catch(function () {});
+    return hecho;
   }
 
   function llavesEnPantalla() {
@@ -522,10 +543,12 @@
     if (rutaDe === datos.fecha) return;
     if (dejarDeEscuchar) dejarDeEscuchar();
     ruta = null;
+    ordenPrevio = [];
     rutaDe = datos.fecha;
     try {
-      dejarDeEscuchar = GanaderaSeguimiento.observar(datos.fecha, function (nueva) {
+      dejarDeEscuchar = GanaderaSeguimiento.observar(datos.fecha, function (nueva, previo) {
         ruta = nueva;
+        ordenPrevio = previo;
         if (!datos || datos.fecha !== rutaDe) return;
         dibujar();
         mapaDelReparto();
@@ -640,7 +663,7 @@
       recorrido.camioneta = camioneta;
       recorrido.iniciar = window.driverDeviceId;
       recorrido.salida = new Intl.DateTimeFormat('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date());
-      await GanaderaSeguimiento.publicar(recorrido);
+      await enCola(function () { return GanaderaSeguimiento.publicar(recorrido); });
     } catch (e) {
       dibujarBoton();
       panelRuta.aviso.textContent = e.message || 'No se pudo empezar. Revisá la señal.';
@@ -655,8 +678,9 @@
     ajustarMarco();
     dibujarBoton();
     // Entró un pedido con el chofer ya en la calle: se suma solo al recorrido.
-    var sumados = visiblesElegidos().filter(function (p) { var r = enRuta(p); return !estaEntregado(p) && r && r.enRecorrido; }).length;
-    if (recorridoIniciado() && ruta.tomadaPor === window.driverDeviceId && e.data.cuantas > sumados) empezar();
+    // Se mira pedido por pedido: contar no alcanza, porque el mapa puede tener todavía uno que ya se entregó.
+    var falta = visiblesElegidos().some(function (p) { var r = enRuta(p); return !estaEntregado(p) && !(r && r.enRecorrido) && (e.data.llaves || []).indexOf(llave(p)) >= 0; });
+    if (recorridoIniciado() && ruta.tomadaPor === window.driverDeviceId && falta) empezar();
   });
 
   function mapaDelReparto() {

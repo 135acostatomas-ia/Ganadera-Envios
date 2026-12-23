@@ -410,7 +410,7 @@
       }
       return parada;
     });
-    return { delChofer: !!delChofer, items: visibles, paradas: paradas, metros: mejor.resultado.metros, salida: salida, fin: mejor.resultado.fin, estimada: tabla.estimada };
+    return { delChofer: !!delChofer && ordenDelChofer.deChofer, items: visibles, paradas: paradas, metros: mejor.resultado.metros, salida: salida, fin: mejor.resultado.fin, estimada: tabla.estimada };
   }
 
   // Orden de la ruta del día tal como la tiene el chofer (se actualiza solo cuando él mueve las tarjetas).
@@ -421,7 +421,9 @@
     rutaEscuchada = fecha;
     ordenDelChofer = null;
     try {
-      dejarDeEscucharRuta = GanaderaSeguimiento.observar(fecha, function (ruta) {
+      dejarDeEscucharRuta = GanaderaSeguimiento.observar(fecha, function (ruta, ordenPrevio) {
+        var empezada = !!ruta && (ruta.estadoRuta === 'en_curso' || ruta.estadoRuta === 'completada');
+        var deChofer = empezada || ordenPrevio.length > 0;
         var orden = {}, entregados = {}, camionetas = {}, horas = {}, problemas = {}, cancelados = {}, enCurso = false;
         if (ruta) {
           enCurso = ruta.estadoRuta === 'en_curso';
@@ -437,8 +439,13 @@
           // Qué camioneta lleva cada pedido: la de la ruta, salvo los que otro chofer tomó.
           Object.keys(ruta.pedidos).forEach(function (k) { camionetas[k] = (ruta.camionetas || {})[ruta.pedidos[k].id] || ruta.vehiculoId || ''; });
         }
-        var antes = JSON.stringify(ordenDelChofer && [ordenDelChofer.orden, ordenDelChofer.entregados, ordenDelChofer.camionetas, ordenDelChofer.horas, ordenDelChofer.problemas, ordenDelChofer.enCurso, ordenDelChofer.cancelados]), ahora = JSON.stringify([orden, entregados, camionetas, horas, problemas, enCurso, cancelados]);
-        ordenDelChofer = { fecha: fecha, orden: orden, entregados: entregados, camionetas: camionetas, horas: horas, problemas: problemas, enCurso: enCurso, cancelados: cancelados };
+        // Antes de empezar vale el orden que el chofer va dejando en su celular; después, el de la ruta.
+        if (!empezada && ordenPrevio.length) {
+          orden = {};
+          ordenPrevio.forEach(function (k, i) { orden[k] = i; });
+        }
+        var antes = JSON.stringify(ordenDelChofer && [ordenDelChofer.orden, ordenDelChofer.entregados, ordenDelChofer.camionetas, ordenDelChofer.horas, ordenDelChofer.problemas, ordenDelChofer.enCurso, ordenDelChofer.cancelados, ordenDelChofer.deChofer]), ahora = JSON.stringify([orden, entregados, camionetas, horas, problemas, enCurso, cancelados, deChofer]);
+        ordenDelChofer = { fecha: fecha, orden: orden, entregados: entregados, camionetas: camionetas, horas: horas, problemas: problemas, enCurso: enCurso, cancelados: cancelados, deChofer: deChofer };
         if (antes !== ahora && estado.datos && estado.datos.fecha === fecha) recalcular();
       });
     } catch (e) { dejarDeEscucharRuta = null; rutaEscuchada = ''; }
@@ -535,6 +542,7 @@
       tipo: 'mapa-listo',
       fecha: estado.datos.fecha,
       cuantas: plan.paradas.filter(function (x) { return x.tipo === 'entrega'; }).length,
+      llaves: plan.paradas.filter(function (x) { return x.tipo === 'entrega'; }).map(function (x) { return GanaderaSeguimiento.llave(x.item.pedido); }),
       sinUbicar: plan.items.filter(function (i) { return i.nodo == null; }).map(function (i) { return i.pedido.cliente || i.pedido.direccion || 'Sin nombre'; })
     }, window.location.origin);
   }

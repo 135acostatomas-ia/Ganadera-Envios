@@ -24,6 +24,9 @@
   }
 
   function idRuta(fecha) { return 'ruta-' + fecha + '-panel'; }
+  // Orden que dejó el chofer antes de empezar. Va aparte de la ruta (y sin "fecha") para que ni el GPS,
+  // ni el informe, ni "Armar ruta a mano" lo tomen como una ruta armada.
+  function rutaDelOrden(fecha) { return 'rutas/orden-' + fecha; }
 
   // Identifica el mismo pedido de la planilla aunque cambie de fila.
   function llave(p) {
@@ -91,9 +94,10 @@
     var finales = nuevas;
     function esta(grupo, id) { return grupo.some(function (s) { return s.pedidoId === id; }); }
     if (estado === 'en_curso' || estado === 'completada') {
-      // El chofer ya salió: se respeta su orden y lo nuevo va al final. Si publica él, manda su orden.
+      // El chofer ya salió: se respeta el orden guardado y lo nuevo va al final, también cuando publica su celular
+      // para sumar un pedido (su mapa puede haber quedado con un orden viejo). Solo al volver a empezar manda el suyo.
       var agregadas = nuevas.filter(function (n) { return !esta(previas, n.pedidoId); });
-      finales = datos.iniciar
+      finales = datos.iniciar && estado === 'completada'
         ? previas.filter(function (s) { return !esta(nuevas, s.pedidoId); }).concat(nuevas)
         : previas.concat(agregadas);
       datos.entregados.forEach(function (p) {
@@ -164,18 +168,30 @@
     return { id: idRuta(fecha), estadoRuta: ruta.estadoRuta, tomadaPor: ruta.tomadaPor, vehiculoId: ruta.vehiculoId || '', camionetas: ruta.camionetas || {}, pedidos: porLlave, paradas: paradas };
   }
 
-  // Avisa cada vez que cambia la ruta del día. Devuelve la función para dejar de escuchar.
+  // Avisa cada vez que cambia la ruta del día o el orden que el chofer dejó antes de empezar:
+  // avisar(ruta, ordenPrevio). Devuelve la función para dejar de escuchar.
   function observar(fecha, avisar) {
-    var ref = base().ref('rutas/' + idRuta(fecha)), activo = true;
-    function alCambiar() { leerRuta(fecha).then(function (r) { if (activo) avisar(r); }).catch(function () {}); }
+    var ref = base().ref('rutas/' + idRuta(fecha)), refOrden = base().ref(rutaDelOrden(fecha) + '/llaves');
+    var activo = true, lectura = 0, ordenPrevio = [];
+    function alCambiar() {
+      var esta = ++lectura; // si llegan dos cambios juntos, la lectura vieja no pisa a la nueva
+      leerRuta(fecha).then(function (r) { if (activo && esta === lectura) avisar(r, ordenPrevio); }).catch(function () {});
+    }
+    function alCambiarOrden(snap) { ordenPrevio = lista(snap.val()); alCambiar(); }
     ref.on('value', alCambiar);
-    return function () { activo = false; ref.off('value', alCambiar); };
+    refOrden.on('value', alCambiarOrden);
+    return function () { activo = false; ref.off('value', alCambiar); refOrden.off('value', alCambiarOrden); };
   }
 
-  // El chofer movió las tarjetas con el recorrido ya empezado.
+
+  // El chofer movió las tarjetas. Con el recorrido empezado cambia la ruta y devuelve las paradas como quedaron;
+  // si todavía no empezó, guarda el orden aparte para que lo vean el panel y los otros celulares.
   async function reordenar(fecha, llaves) {
     var ruta = await leerRuta(fecha);
-    if (!ruta) return;
+    if (!ruta || ruta.estadoRuta !== 'en_curso') {
+      await base().ref(rutaDelOrden(fecha)).set({ llaves: llaves, actualizada: Date.now() });
+      return null;
+    }
     var datos = {}, entregada = {};
     Object.keys(ruta.pedidos).forEach(function (k) {
       var p = ruta.pedidos[k];
@@ -189,6 +205,7 @@
     cambios['rutas/' + ruta.id + '/pedidos'] = finales;
     cambios['rutas/' + ruta.id + '/actualizada'] = Date.now();
     await base().ref().update(cambios);
+    return finales;
   }
 
   // Número de pedido para firmar. Si no está en el recorrido (dirección que no aparece
@@ -323,6 +340,9 @@
   async function renombrarPedido(fecha, antes, despues) {
     var k1 = llave(antes), k2 = llave(despues);
     if (k1 === k2) return;
+    var refOrden = base().ref(rutaDelOrden(fecha) + '/llaves');
+    var previo = lista((await refOrden.once('value')).val());
+    if (previo.indexOf(k1) >= 0) await refOrden.set(previo.map(function (k) { return k === k1 ? k2 : k; }));
     var ref = base().ref('rutas/' + idRuta(fecha) + '/ids');
     var ids = (await ref.once('value')).val() || {};
     if (!ids[k1] || ids[k2]) return;
