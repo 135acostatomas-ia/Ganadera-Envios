@@ -272,7 +272,9 @@
     return calle + ', Buenos Aires, Argentina';
   }
 
-  // Que el chofer sepa de un vistazo si tiene que cobrar o si el cliente ya pagó.
+  // Que el chofer sepa de un vistazo si tiene que cobrar en efectivo.
+  // La planilla dice cómo se paga, no si la plata ya entró: nunca se da un pedido por pagado.
+  // "PAGO POR TRANSFERENCIA" se muestra como "TRANSFERENCIA", para que no se lea "pagó".
   function formaDePago(pedido) {
     var limpio = function (s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); };
     var p = limpio(pedido.pago);
@@ -280,7 +282,8 @@
     if (/efectivo|efvo|paga al recibir/.test(p) || /(paga|abona)\w* (en )?(efectivo|efvo)/.test(o)) return { clase: 'cobrar', texto: 'Cobrar en efectivo' };
     if (!p) return { clase: 'falta', texto: 'Pago sin cargar: confirmalo con la oficina' };
     if (/cta|cuenta corriente/.test(p)) return { clase: 'ctacte', texto: 'Cuenta corriente: no se cobra' };
-    return { clase: 'pagado', texto: 'Ya pagó · ' + pedido.pago };
+    var medio = String(pedido.pago).trim().replace(/^pag(?:o|ó|a)\s+(?:por|con|x|en)\s+/i, '');
+    return { clase: 'medio', texto: 'Forma de pago: ' + medio };
   }
 
   function tarjeta(pedido) {
