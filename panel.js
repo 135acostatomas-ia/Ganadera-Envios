@@ -125,7 +125,46 @@
     if (/efectivo|efvo|paga al recibir/.test(p) || /(paga|abona)\w* (en )?(efectivo|efvo)/.test(o)) return 'efectivo';
     if (!p) return 'falta';
     if (/cta|cuenta corriente/.test(p)) return 'ctacte';
-    return 'pagado';
+    if (p === 'regalo') return 'regalo';
+    return 'medio';
+  }
+
+  // Métodos que se eligen en el panel. Dicen cómo se paga; que ya pagó se confirma aparte.
+  var METODOS = [
+    { texto: 'Transferencia', valor: 'TRANSFERENCIA' },
+    { texto: 'Crédito', valor: 'CRÉDITO' },
+    { texto: 'Débito', valor: 'DÉBITO' },
+    { texto: 'Efectivo', valor: 'EFECTIVO' },
+    { texto: 'QR', valor: 'QR' },
+    { texto: 'Link de pago', valor: 'LINK DE PAGO' },
+    { texto: 'Cuenta corriente', valor: 'CTA CTE' },
+    { texto: 'Regalo', valor: 'REGALO' }
+  ];
+
+  // "PAGO POR TRANSFERENCIA" → "TRANSFERENCIA", para que no se lea "pagó".
+  function sinPagoPor(texto) {
+    return String(texto || '').trim().replace(/^pag(?:o|ó|a)\s+(?:por|con|x|en)\s+/i, '');
+  }
+
+  // El método de la lista que corresponde a lo escrito en la planilla, o null si es otra cosa.
+  function metodoDe(texto) {
+    var m = norm(sinPagoPor(texto)).replace(/\.$/, '');
+    if (m === 'link') m = 'link de pago';
+    else if (/^(abona en )?efvo$/.test(m)) m = 'efectivo';
+    else if (/^(cta\.? ?cte|cuenta corriente)$/.test(m)) m = 'cta cte';
+    return METODOS.filter(function (x) { return norm(x.valor) === m; })[0] || null;
+  }
+
+  // Hasta que n8n mande el dato (columna "Cobro confirmado"), no se ofrece confirmar.
+  function sePuedeConfirmar(pedido) { return pedido.pagoConfirmado !== undefined && formaDePago(pedido) === 'medio'; }
+  function pagoConfirmado(pedido) { return formaDePago(pedido) === 'medio' && /^si\b/.test(norm(pedido.pagoConfirmado)); }
+
+  // Si cambia el método, la confirmación anterior ya no vale.
+  function conConfirmacion(pedido, cambios) {
+    if (cambios.pago === undefined || !pedido.pagoConfirmado) return cambios;
+    var antes = metodoDe(pedido.pago), ahora = metodoDe(cambios.pago);
+    if (antes && ahora ? antes !== ahora : norm(pedido.pago) !== norm(cambios.pago)) cambios.pagoConfirmado = '';
+    return cambios;
   }
 
   function importe(texto) {
@@ -950,6 +989,7 @@
       var cambios = {};
       refs.forEach(function (r) { var v = r.input.value.trim(); if (v !== r.inicial) cambios[r.clave] = v; });
       if (!Object.keys(cambios).length) { msg.textContent = 'No cambiaste nada.'; return; }
+      conConfirmacion(pedido, cambios);
       botonGuardar.disabled = true;
       cancelar.disabled = true;
       botonGuardar.textContent = 'Guardando…';
@@ -1236,30 +1276,29 @@
         cerrarMenus();
         if (abierto) return;
         var actual = String(p.pago || '').trim();
-        var formas = [
-          { texto: 'Efectivo · lo cobra el chofer', valor: 'EFECTIVO' },
-          { texto: 'Transferencia · ya pagó', valor: 'TRANSFERENCIA' },
-          { texto: 'Link de pago · ya pagó', valor: 'LINK DE PAGO' },
-          { texto: 'Cuenta corriente', valor: 'CTA CTE' },
-          { texto: 'Regalo', valor: 'REGALO' }
-        ];
-        if (actual && !formas.some(function (f) { return norm(f.valor) === norm(actual); })) formas.unshift({ texto: actual, valor: actual });
-        var ops = formas.map(function (f) {
-          var es = actual && norm(f.valor) === norm(actual);
-          return {
-            texto: (es ? '✓ ' : '') + f.texto,
-            accion: function () { guardarPago(f.valor); }
-          };
+        var elegido = metodoDe(actual);
+        var ops = [];
+        if (sePuedeConfirmar(p)) {
+          ops.push(pagoConfirmado(p)
+            ? { texto: 'Sacar la confirmación del pago', accion: function () { guardarPago({ pagoConfirmado: '' }); } }
+            : { texto: 'Confirmar que ya pagó', accion: function () { guardarPago({ pagoConfirmado: 'SI ' + new Date().toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).replace(',', '') }); } });
+          ops.push({ separador: true });
+        }
+        ops.push({ titulo: 'Método de pago' });
+        if (actual && !elegido) ops.push({ texto: '✓ ' + sinPagoPor(actual), accion: function () {} });
+        METODOS.forEach(function (f) {
+          ops.push({ texto: (f === elegido ? '✓ ' : '') + f.texto, accion: function () { if (f !== elegido) guardarPago({ pago: f.valor }); } });
         });
-        if (actual) ops.push({ texto: 'Sacar el pago (queda sin cargar)', accion: function () { guardarPago(''); } });
+        if (actual) ops.push({ texto: 'Sacar el pago (queda sin cargar)', accion: function () { guardarPago({ pago: '' }); } });
         menuDe(cajaPago, ops, false);
       });
-      async function guardarPago(valor) {
+      async function guardarPago(cambios) {
+        conConfirmacion(p, cambios);
         botonPago.disabled = true;
         botonPago.textContent = 'Guardando…';
         try {
-          await guardarEnPlanilla(p, { pago: valor });
-          trasGuardar(p, { pago: valor });
+          await guardarEnPlanilla(p, cambios);
+          trasGuardar(p, cambios);
         } catch (err) {
           botonPago.disabled = false;
           botonPago.textContent = 'No se pudo guardar';
@@ -1295,9 +1334,9 @@
       if (formPed && formPed.isConnected) { cerrarFormulario(formPed); finEdicion(); return; }
       detalle.hidden = true;
       ver.textContent = titulo + ' ▾';
-      var pagos = [];
-      ((estado.datos && estado.datos.pedidos) || []).forEach(function (o) { if (o.pago && pagos.indexOf(o.pago) < 0) pagos.push(o.pago); });
-      ['Efectivo', 'Transferencia'].forEach(function (o) { if (!pagos.some(function (x) { return norm(x) === norm(o); })) pagos.push(o); });
+      var pagos = [''].concat(METODOS.map(function (m) { return m.valor; }));
+      var pagoActual = String(p.pago || '').trim();
+      if (pagos.indexOf(pagoActual) < 0) pagos.push(pagoActual); // lo que ya estaba escrito no se pierde
       var salidas = ['', 'TALAR', 'BROWN', 'TALAR Y BROWN'];
       if (p.saleDe && salidas.indexOf(p.saleDe.toUpperCase()) < 0) salidas.push(p.saleDe);
       formPed = formularioEdicion(p, 'Editar pedido', [
@@ -1305,7 +1344,7 @@
         { clave: 'observaciones', etiqueta: 'Observaciones', valor: p.observaciones, tipo: 'area' },
         { clave: 'franja', etiqueta: 'Franja horaria', valor: p.franja },
         { clave: 'saleDe', etiqueta: 'Sale de', valor: p.saleDe && salidas.indexOf(p.saleDe.toUpperCase()) >= 0 ? p.saleDe.toUpperCase() : p.saleDe, tipo: 'select', lista: salidas },
-        { clave: 'pago', etiqueta: 'Pago', valor: p.pago, lista: pagos },
+        { clave: 'pago', etiqueta: 'Método de pago', valor: pagoActual, tipo: 'select', lista: pagos },
         { clave: 'importe', etiqueta: 'Importe final', valor: p.importe },
         { clave: 'ticket', etiqueta: 'N° de ticket', valor: p.ticket },
         { clave: 'facturaA', etiqueta: 'Factura A (CUIT)', valor: p.facturaA }
@@ -1331,8 +1370,9 @@
     var textoPago = pago === 'efectivo' ? 'Cobrar ' + (importe(p.importe) ? pesos(importe(p.importe)) : 'en efectivo')
       : pago === 'falta' ? 'Falta el pago'
       : pago === 'ctacte' ? 'Cta. cte.'
-      : 'Pagó' + (p.pago ? ' · ' + p.pago : '');
-    var clasePago = pago === 'falta' ? 'mal' : (pago === 'pagado' ? 'ok' : '');
+      : pago === 'regalo' ? 'Regalo'
+      : (pagoConfirmado(p) ? 'Pagado · ' : '') + ((metodoDe(p.pago) || {}).texto || sinPagoPor(p.pago)) + (sePuedeConfirmar(p) && !pagoConfirmado(p) ? ' · sin confirmar' : '');
+    var clasePago = pago === 'falta' ? 'mal' : pagoConfirmado(p) ? 'ok' : sePuedeConfirmar(p) ? 'pend' : '';
     if (alPago) {
       var cajaPago = crear('span', 'menu-caja');
       var botonPago = crear('button', 'chip chip-boton ' + clasePago, textoPago + ' ▾');
