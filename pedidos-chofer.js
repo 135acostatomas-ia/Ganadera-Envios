@@ -62,6 +62,7 @@
   var CAMIONETAS = ['AD916CR', 'AD878VB'];
   var ruta = null; // la ruta guardada del día que se está mirando
   var rutaDe = '';
+  var rutaLeida = ''; // fecha de la ruta que ya respondió la base
   var ordenPrevio = []; // orden compartido de antes de empezar, el mismo que ve el panel
   var ordenPendiente = null; // {fecha, llaves}: último cambio de orden que todavía se está guardando
   var dejarDeEscuchar = null;
@@ -432,6 +433,16 @@
   // Mientras el chofer arrastra una tarjeta no se redibuja la lista: se le cortaría el movimiento.
   var arrastrando = false, faltaDibujar = false;
 
+  // Recuerda empezar el recorrido: sin eso no hay seguimiento para el cliente ni aviso de cercanía.
+  // Espera a leer la ruta guardada, para no aparecer un instante con el recorrido ya empezado.
+  function dibujarRecordatorio() {
+    var aMano = $('driver-active-content').style.display === 'block';
+    var falta = !!datos && datos.fecha === hoyISO() && rutaLeida === datos.fecha && !aMano
+      && !(ruta && (ruta.estadoRuta === 'en_curso' || ruta.estadoRuta === 'completada'))
+      && datos.pedidos.some(function (p) { return !estaEntregado(p) && !estaCancelado(p); });
+    $('po-empezar').hidden = !falta;
+  }
+
   function dibujar() {
     if (arrastrando) { faltaDibujar = true; return; }
     var lista = $('po-lista');
@@ -477,6 +488,7 @@
     if (!visibles.length) lista.appendChild(crear('p', 'po-vacio', elegido === 'Todos' && !deOtraCamioneta().length ? 'No hay pedidos cargados para este día.' : (elegido === 'Todos' ? 'No tenés pedidos todavía.' : 'No hay pedidos para retirar en ' + elegido + ' este día.')));
     seccionDeOtraCamioneta(lista);
     dibujarCamioneta();
+    dibujarRecordatorio();
 
     if (datos.sinFecha) {
       $('po-sin-fecha').textContent = datos.sinFecha === 1
@@ -556,11 +568,13 @@
     if (rutaDe === datos.fecha) return;
     if (dejarDeEscuchar) dejarDeEscuchar();
     ruta = null;
+    rutaLeida = '';
     ordenPrevio = [];
     rutaDe = datos.fecha;
     try {
       dejarDeEscuchar = GanaderaSeguimiento.observar(datos.fecha, function (nueva, previo) {
         ruta = nueva;
+        rutaLeida = rutaDe;
         ordenPrevio = previo;
         if (!datos || datos.fecha !== rutaDe) return;
         dibujar();
@@ -746,11 +760,13 @@
   $('driver-tabs').hidden = false;
   $('tab-pedidos').addEventListener('click', function () { verPestana('pedidos'); });
   $('tab-ruta').addEventListener('click', function () { verPestana('ruta'); });
+  $('po-ir-a-empezar').addEventListener('click', function () { verPestana('ruta'); window.scrollTo(0, 0); });
 
   // Marca la pestaña de ruta cuando administración habilita una para hoy.
   var activa = $('driver-active-content');
   function marcarRuta() {
     $('tab-ruta').classList.toggle('con-ruta', activa.style.display === 'block');
+    dibujarRecordatorio();
     mapaDelReparto();
   }
   new MutationObserver(marcarRuta).observe(activa, { attributes: true, attributeFilter: ['style'] });
