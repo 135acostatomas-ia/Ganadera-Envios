@@ -272,18 +272,11 @@
     return calle + ', Buenos Aires, Argentina';
   }
 
-  // Que el chofer sepa de un vistazo si tiene que cobrar en efectivo.
-  // La planilla dice cómo se paga, no si la plata ya entró: nunca se da un pedido por pagado.
-  // "PAGO POR TRANSFERENCIA" se muestra como "TRANSFERENCIA", para que no se lea "pagó".
-  function formaDePago(pedido) {
+  // Del pago, al chofer solo le importa si cobra en efectivo. Lo demás lo ve la oficina en el panel.
+  function cobraEnEfectivo(pedido) {
     var limpio = function (s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); };
-    var p = limpio(pedido.pago);
-    var o = limpio(pedido.observaciones);
-    if (/efectivo|efvo|paga al recibir/.test(p) || /(paga|abona)\w* (en )?(efectivo|efvo)/.test(o)) return { clase: 'cobrar', texto: 'Cobrar en efectivo' };
-    if (!p) return { clase: 'falta', texto: 'Pago sin cargar: confirmalo con la oficina' };
-    if (/cta|cuenta corriente/.test(p)) return { clase: 'ctacte', texto: 'Cuenta corriente: no se cobra' };
-    var medio = String(pedido.pago).trim().replace(/^pag(?:o|ó|a)\s+(?:por|con|x|en)\s+/i, '');
-    return { clase: 'medio', texto: 'Forma de pago: ' + medio };
+    return /efectivo|efvo|paga al recibir/.test(limpio(pedido.pago)) ||
+      /(paga|abona)\w* (en )?(efectivo|efvo)/.test(limpio(pedido.observaciones));
   }
 
   function tarjeta(pedido) {
@@ -332,11 +325,12 @@
       card.appendChild(ver);
     }
 
-    var forma = formaDePago(pedido);
-    var pago = crear('div', 'po-pago ' + forma.clase);
-    pago.appendChild(crear('span', 'po-pago-texto', forma.texto));
-    if (pedido.importe) pago.appendChild(crear('b', '', pedido.importe));
-    card.appendChild(pago);
+    if (cobraEnEfectivo(pedido)) {
+      var pago = crear('div', 'po-pago cobrar');
+      pago.appendChild(crear('span', 'po-pago-texto', 'Cobrar en efectivo'));
+      if (pedido.importe) pago.appendChild(crear('b', '', pedido.importe));
+      card.appendChild(pago);
+    }
 
     if (pedido.ticket) card.appendChild(crear('p', 'po-pie', 'Ticket ' + pedido.ticket.replace(/\s+/g, ' / ')));
 
